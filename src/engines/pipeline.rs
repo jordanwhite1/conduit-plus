@@ -99,6 +99,7 @@ impl<'a> ArrTarget<'a> {
             "series" => (ArrApp::Sonarr, "Sonarr", "/api/v3"),
             "movie" => (ArrApp::Radarr, "Radarr", "/api/v3"),
             "music" => (ArrApp::Lidarr, "Lidarr", "/api/v1"),
+            "books" => (ArrApp::Chaptarr, "Chaptarr", "/api/v1"),
             _ => return None,
         };
         let inst = config.arr_for_zone(app, grab.zone_id.as_deref())?;
@@ -108,6 +109,7 @@ impl<'a> ArrTarget<'a> {
             ArrApp::Sonarr => None,
             ArrApp::Radarr => grab.movie_id.map(|id| json!({ "name": "MoviesSearch", "movieIds": [id] })),
             ArrApp::Lidarr => grab.album_id.map(|id| json!({ "name": "AlbumSearch", "albumIds": [id] })),
+            ArrApp::Chaptarr => grab.book_id.map(|id| json!({ "name": "BookSearch", "bookIds": [id] })),
         };
         Some(Self { app_name, base: inst.base_url.trim_end_matches('/').to_string(), api_key: &inst.api_key, api, command })
     }

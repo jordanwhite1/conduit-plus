@@ -497,6 +497,7 @@ dependencies = [
  "fetcher-core",
  "fetcher-deluge",
  "fetcher-qbittorrent",
+ "fetcher-rdtclient",
  "fetcher-synapse",
  "fetcher-transmission",
  "flate2",
@@ -778,6 +779,22 @@ dependencies = [
 
 [[package]]
 name = "fetcher-qbittorrent"
+version = "0.14.7"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "fetcher-core",
+ "parking_lot",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "fetcher-rdtclient"
 version = "0.14.7"
 dependencies = [
  "anyhow",

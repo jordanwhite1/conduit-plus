@@ -84,6 +84,7 @@ export const WatchFolders: React.FC<{ config: AppConfig }> = ({ config }) => {
                 <option value="radarr">Radarr (movies)</option>
                 <option value="sonarr">Sonarr (TV)</option>
                 <option value="lidarr">Lidarr (music)</option>
+                <option value="chaptarr">Chaptarr (books)</option>
               </select>
               <button type="button" aria-label="Remove this folder" onClick={() => setC({ ...c, folders: c.folders.filter((_, n) => n !== i) })} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-rose-400"><Trash2 className="h-4 w-4" /></button>
             </div>

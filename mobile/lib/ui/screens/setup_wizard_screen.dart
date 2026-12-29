@@ -290,7 +290,7 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
           _buildHighlightTile(
             icon: Icons.auto_awesome_outlined,
             title: 'Living Media Pipeline',
-            subtitle: 'Automated Sonarr, Radarr, and Lidarr webhook & grab tracking.',
+            subtitle: 'Automated Sonarr, Radarr, Lidarr, and Chaptarr webhook & grab tracking.',
           ),
           const SizedBox(height: 12),
           _buildHighlightTile(

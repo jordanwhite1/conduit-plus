@@ -105,11 +105,12 @@ fn tally(app: ArrApp, records: &[HistoryRecord]) -> Tally {
     }
     for r in records {
         match r.event_type.as_str() {
-            "downloadFolderImported" | "trackFileImported" => {
+            "downloadFolderImported" | "trackFileImported" | "bookFileImported" | "bookImported" => {
                 let (id, owner) = match app {
                     ArrApp::Radarr => (r.movie_id, &r.movie),
                     ArrApp::Sonarr => (r.episode_id, &r.series),
                     ArrApp::Lidarr => (r.track_id, &r.artist),
+                    ArrApp::Chaptarr => (r.book_id, &r.book),
                 };
                 if id.is_some_and(|id| t.items.insert(id)) {
                     if let Some(o) = owner.as_ref().filter(|o| !o.title.is_empty()) {
@@ -158,6 +159,7 @@ pub async fn build(config: &AppConfig, pool: &FetcherPool, db: &Database, days: 
             ArrApp::Radarr => "movies",
             ArrApp::Sonarr => "episodes",
             ArrApp::Lidarr => "tracks",
+            ArrApp::Chaptarr => "books",
         };
         let t = tally(inst.app, records.as_deref().unwrap_or_default());
         for (name, (grabbed, failed)) in t.indexers {

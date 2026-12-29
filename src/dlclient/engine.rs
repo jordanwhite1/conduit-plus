@@ -89,7 +89,7 @@ fn grabbed_title(db: &Database, item: &DlItem) -> Option<String> {
     (!t.is_empty() && !t.eq_ignore_ascii_case(&item.name) && !t.eq_ignore_ascii_case(torrent)).then(|| t.to_string())
 }
 
-async fn tick(config: &AppConfig, pool: &FetcherPool, db: &Database) {
+async fn tick(config: &AppConfig, pool: &Arc<FetcherPool>, db: &Database) {
     let Ok(items) = db.dl_list_by_status(&["held", "added", "staged", "ready"]) else { return };
     if items.is_empty() {
         return;
@@ -109,7 +109,18 @@ async fn tick(config: &AppConfig, pool: &FetcherPool, db: &Database) {
                 follow(&mut item, t.as_ref(), now, db, &label)
             }
             "staged" => check_visible(config, db, &mut item, &label).await,
-            "ready" => check_import(config, db, &mut item, &label).await,
+            "ready" => {
+                check_import(config, db, &mut item, &label).await;
+                if item.status == "imported" {
+                    super::spawn_rdtclient_cleanup_with(
+                        config.clone(),
+                        pool.clone(),
+                        db.clone(),
+                        item.clone(),
+                        "imported",
+                    );
+                }
+            }
             _ => {}
         }
         if item != before {
@@ -257,6 +268,7 @@ async fn queue_entry(client: &reqwest::Client, base: &str, key: &str, app: ArrAp
         ArrApp::Sonarr => "&includeUnknownSeriesItems=true",
         ArrApp::Radarr => "&includeUnknownMovieItems=true",
         ArrApp::Lidarr => "&includeUnknownArtistItems=true",
+        ArrApp::Chaptarr => "&includeUnknownAuthorItems=true",
     };
     let q = arr_get(client, base, key, &format!("/queue?pageSize=1000{extra}")).await?;
     let recs = q.get("records").and_then(|r| r.as_array()).cloned().unwrap_or_default();

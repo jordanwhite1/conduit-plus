@@ -3,6 +3,8 @@ pub mod arr_stats_poller;
 pub mod arr_sync;
 pub mod attention;
 pub mod backup;
+pub mod book_servers;
+pub mod book_tools;
 pub mod circuit_breaker;
 pub mod file_sync;
 pub mod grab_watch;
@@ -230,7 +232,26 @@ pub fn start_all_engines(
         });
     }
 
-    // 18. Automated Encrypted Off-Site Backups
+    // 18. Book Tools (Shelfmark / LazyLibrarian): status polling and rescan hints for the book servers
+    {
+        let (config_mgr, db, notifiers, registry, rx) = (
+            config_mgr.clone(),
+            db.clone(),
+            notifiers.clone(),
+            registry.clone(),
+            shutdown_rx.clone(),
+        );
+        spawn_supervised("book_tools", registry.clone(), rx, move || {
+            book_tools::run_book_tools_loop(
+                config_mgr.clone(),
+                db.clone(),
+                notifiers.clone(),
+                TaskHandle::new(registry.clone(), "book_tools"),
+            )
+        });
+    }
+
+    // 19. Automated Encrypted Off-Site Backups
     {
         let (config_mgr, db, notifiers, registry, rx) = (
             config_mgr.clone(),

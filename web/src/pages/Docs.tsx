@@ -21,6 +21,7 @@ export const Docs: React.FC = () => {
   const sonarrWebhookUrl = `${origin}/api/sonarr/inbound`;
   const radarrWebhookUrl = `${origin}/api/radarr/inbound`;
   const lidarrWebhookUrl = `${origin}/api/lidarr/inbound`;
+  const chaptarrWebhookUrl = `${origin}/api/chaptarr/inbound`;
 
   const sections = [
     { id: 'overview', label: '1. Architecture & Overview', icon: BookOpen },
@@ -71,7 +72,7 @@ export const Docs: React.FC = () => {
               <span className="text-xs font-bold text-brand-400 uppercase tracking-wider">Getting Started</span>
               <h1 className="text-3xl font-extrabold text-slate-100 mt-1">Conduit System Architecture</h1>
               <p className="text-sm text-slate-400 mt-2 leading-relaxed">
-                Conduit is a unified high-performance media orchestrator and BitTorrent swarm commander written in Rust. It coordinates multi-daemon seedboxes (Synapse, Transmission, qBittorrent, Deluge), automated media lifecycle pipelines, file staging queues, and metadata synchronization across your ecosystem.
+                Conduit is a unified high-performance media orchestrator and BitTorrent swarm commander written in Rust. It coordinates multi-daemon seedboxes (Synapse, Transmission, qBittorrent, Deluge, RDTClient), automated media lifecycle pipelines, file staging queues, and metadata synchronization across your ecosystem.
               </p>
             </div>
 
@@ -93,7 +94,7 @@ export const Docs: React.FC = () => {
                 <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-4 space-y-2">
                   <span className="text-xs font-bold text-sky-400">Multi-Daemon Fetcher Pool</span>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    Maintains persistent connections to unlimited Synapse, Transmission, qBittorrent, and Deluge seedboxes/instances, pooling torrents into unified compound IDs (<code className="text-sky-300">node:id</code>).
+                    Maintains persistent connections to unlimited Synapse, Transmission, qBittorrent, Deluge, and RDTClient seedboxes/instances, pooling torrents into unified compound IDs (<code className="text-sky-300">node:id</code>).
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-4 space-y-2">
@@ -124,7 +125,7 @@ export const Docs: React.FC = () => {
           <section className="space-y-6">
             <div>
               <span className="text-xs font-bold text-sky-400 uppercase tracking-wider">Integration & Notification Hub</span>
-              <h1 className="text-3xl font-extrabold text-slate-100 mt-1">Sonarr, Radarr &amp; Lidarr</h1>
+              <h1 className="text-3xl font-extrabold text-slate-100 mt-1">Sonarr, Radarr, Lidarr &amp; Chaptarr</h1>
               <p className="text-sm text-slate-400 mt-2 leading-relaxed">
                 Connect your Sonarr, Radarr and Lidarr instances directly to Conduit. Conduit bridges release grabs, fetcher downloads, staging queues, and library imports into a unified timeline—and acts as the <strong>Single Source of Truth</strong> for all your Mattermost and Discord notifications.
               </p>
@@ -197,6 +198,25 @@ export const Docs: React.FC = () => {
                     >
                       {copiedUrl === 'lidarr' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                       <span>{copiedUrl === 'lidarr' ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-rose-400 mb-1">Chaptarr Inbound Webhook URL</label>
+                  <div className="flex items-center space-x-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={chaptarrWebhookUrl}
+                      className="flex-1 rounded-lg border border-slate-700 bg-slate-950 py-2 px-3 text-xs font-mono text-slate-300 select-all"
+                    />
+                    <button
+                      onClick={() => copyToClipboard(chaptarrWebhookUrl, 'chaptarr')}
+                      className="flex items-center space-x-1 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+                    >
+                      {copiedUrl === 'chaptarr' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedUrl === 'chaptarr' ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
                 </div>
@@ -378,7 +398,7 @@ export const Docs: React.FC = () => {
                 <li><strong className="text-slate-200">Make a key for the script</strong>: a token that can only ask where downloads go and report back.</li>
                 <li>Copy one command and paste it on the computer that runs Docker. It puts the script in the fetcher's <code>/config</code> folder and runs its self-check as the fetcher's user (<code>abc</code> in the linuxserver image).</li>
                 <li>The self-check shows which queue folders the script can write to. A ✗ usually means the container is missing a volume.</li>
-                <li><strong className="text-slate-200">Turn it on</strong>: Conduit changes the setting in the fetcher for you: Transmission's done-script, qBittorrent's "run external program on torrent finished", or Deluge's Execute plugin.</li>
+                <li><strong className="text-slate-200">Turn it on</strong>: Conduit changes the setting in the fetcher for you: Transmission's done-script, qBittorrent's "run external program on torrent finished", or Deluge's Execute plugin. RDTClient's finish hook is set in RDTClient itself; the guide shows the two settings and arguments to paste there.</li>
                 <li>Conduit reads each Sonarr/Radarr Torrent Blackhole client and checks its folders against the queue folders and the fetcher's watch folder (Transmission only). The self-check leaves a tiny hidden <code>.conduit-mark-…</code> file in those folders, and Conduit asks Sonarr/Radarr whether they see it, so a folder mounted under different names in each container still counts as the same folder.</li>
                 <li>Pick a finished download to see where it would go (nothing is copied).</li>
                 <li>After the next download finishes, the checklist shows what the script did. Copy failures also go to the System Log.</li>
@@ -403,6 +423,11 @@ export const Docs: React.FC = () => {
               <p className="text-xs text-slate-400 leading-relaxed">
                 By hand in qBittorrent, run it as <code>/config/conduit-fetch-hook.sh &quot;%N&quot; &quot;%K&quot; &quot;%D&quot; &quot;%T&quot; &quot;%F&quot;</code>; the path alone isn't enough. In Deluge, add the script's path to the Execute plugin for
                 &quot;Torrent Complete&quot; and restart Deluge. Synapse needs no script: turn on <code>[lifecycle.instructions]</code> in its config file.
+                For RDTClient, set <code>RunOnTorrentCompleteFileName</code> to <code>/config/conduit-fetch-hook.sh</code> and
+                <code>RunOnTorrentCompleteArguments</code> to <code>--name %N --hash %I --dir %R --node &lt;node-key&gt; --source %F</code>
+                in its Download Client settings; RDTClient quotes the placeholders, runs the script inside its container, and stops hooks
+                that run longer than 10 minutes, so hard links are recommended. RDTClient downloads are removed from RDTClient with their
+                local files once Conduit marks them imported (or when the Arr app cancels them) and are never seed-purged by the Space Manager.
               </p>
 
               <div className="space-y-2 text-xs text-slate-300">
@@ -489,7 +514,7 @@ export const Docs: React.FC = () => {
         {activeSection === 'dlclient' && (
           <section className="space-y-6">
             <div>
-              <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Sonarr, Radarr &amp; Lidarr</span>
+              <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Sonarr, Radarr, Lidarr &amp; Chaptarr</span>
               <h1 className="text-3xl font-extrabold text-slate-100 mt-1">Conduit as the Download Client</h1>
               <p className="text-sm text-slate-400 mt-2 leading-relaxed">
                 The Arr apps' own qBittorrent client talks to Conduit. Conduit sends each release to the fetcher you chose for that instance and tells the Arr app when it's ready to import.
@@ -583,7 +608,7 @@ export const Docs: React.FC = () => {
               <p className="text-xs text-slate-400 leading-relaxed">
                 Search everything (Ctrl/Cmd+K) also finds titles you don't have. Pick one marked <strong>Add New</strong>, choose the library, quality profile and folder, then <strong>Add and search now</strong> or{' '}
                 <strong>Add only</strong>. For a show, also choose which episodes to get. It starts on future episodes only; <strong>Every episode</strong> with a search looks for every season at once. Adding needs an admin;
-                others get a link to the app's own page. Music is added in Lidarr.
+                others get a link to the app's own page. Music is added in Lidarr. Books are searched in Chaptarr and can be added from search with a quality profile, metadata profile and library folder.
               </p>
             </div>
 

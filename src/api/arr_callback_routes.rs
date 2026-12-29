@@ -45,6 +45,7 @@ fn expected_secret(config: &AppConfig, app: ArrApp, zone_id: Option<&str>) -> Op
         ArrApp::Sonarr => config.sonarr.webhook_secret.clone(),
         ArrApp::Radarr => config.radarr.webhook_secret.clone(),
         ArrApp::Lidarr => config.lidarr.webhook_secret.clone(),
+        ArrApp::Chaptarr => config.chaptarr.webhook_secret.clone(),
     };
     let zone = zone_id.and_then(|id| config.zones.iter().find(|z| z.id == id)).and_then(|z| z.webhook_secret.clone());
     zone.or(global).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -85,20 +86,34 @@ pub(crate) fn has_field(notification: &Value, name: &str) -> bool {
     notification["fields"].as_array().is_some_and(|fs| fs.iter().any(|f| f["name"].as_str() == Some(name)))
 }
 
+/// Whether an Arr app returned its masked placeholder instead of a field's real value.
+fn url_is_masked(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty() && trimmed.chars().all(|c| c == '*')
+}
+
 /// Does this Webhook point at Conduit's inbound route for `app`?
 fn points_at_conduit(notification: &Value, app: ArrApp) -> bool {
-    notification["implementation"].as_str() == Some("Webhook")
-        && field(notification, "url")
-            .and_then(Value::as_str)
-            .and_then(|u| reqwest::Url::parse(u).ok())
-            .is_some_and(|u| {
-                let path = u.path().trim_end_matches('/');
-                // The older alias paths reach the same handler.
-                path == inbound_path(app)
-                    || [format!("/api/webhook/{}", app.key()), format!("/api/webhooks/{}", app.key()), format!("/webhook/{}", app.key())]
-                        .iter()
-                        .any(|alias| path == alias)
-            })
+    if notification["implementation"].as_str() != Some("Webhook") {
+        return false;
+    }
+    let raw = field(notification, "url").and_then(Value::as_str).unwrap_or("");
+    // Chaptarr (like Readarr) marks the Webhook URL field as `apiKey` privacy, so GET returns
+    // "********" instead of the URL. Conduit names the Webhook it creates "Conduit", so that
+    // name identifies our hook without needing to read the hidden address back.
+    if url_is_masked(raw) && app == ArrApp::Chaptarr {
+        return notification["name"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case("Conduit"));
+    }
+    reqwest::Url::parse(raw).ok().is_some_and(|u| {
+        let path = u.path().trim_end_matches('/');
+        // The older alias paths reach the same handler.
+        path == inbound_path(app)
+            || [format!("/api/webhook/{}", app.key()), format!("/api/webhooks/{}", app.key()), format!("/webhook/{}", app.key())]
+                .iter()
+                .any(|alias| path == alias)
+    })
 }
 
 fn zone_of(url: &reqwest::Url) -> Option<String> {
@@ -225,28 +240,36 @@ fn check(
     };
     status.webhook_name = hook["name"].as_str().map(str::to_string);
     let url_text = field(hook, "url").and_then(Value::as_str).unwrap_or_default().to_string();
-    // Show the address without any user:password part.
-    status.webhook_url = Some(match reqwest::Url::parse(&url_text) {
-        Ok(mut u) => {
-            let _ = u.set_username("");
-            let _ = u.set_password(None);
-            u.to_string()
-        }
-        Err(_) => url_text.clone(),
-    });
+    let url_masked = url_is_masked(&url_text);
+    // Show the address without any user:password part. A masked placeholder is not an address
+    // (Chaptarr masks the Webhook URL field in API responses), so don't echo "********".
+    status.webhook_url = if url_masked {
+        None
+    } else {
+        Some(match reqwest::Url::parse(&url_text) {
+            Ok(mut u) => {
+                let _ = u.set_username("");
+                let _ = u.set_password(None);
+                u.to_string()
+            }
+            Err(_) => url_text.clone(),
+        })
+    };
 
     if ours.len() > 1 {
         status.problems.push(format!("{} webhooks point at Conduit, so every event arrives more than once. Keep one.", ours.len()));
     }
-    if let Ok(url) = reqwest::Url::parse(&url_text) {
-        let hook_zone = zone_of(&url);
-        if hook_zone.as_deref() != zone_id {
-            status.problems.push(match (zone_id, hook_zone.as_deref()) {
-                (Some(z), None) => format!("The address has no ?zone={z}, so Conduit files this instance's events under Global."),
-                (None, Some(z)) => format!("The address says ?zone={z}, but this is the global instance."),
-                (Some(want), Some(got)) => format!("The address says ?zone={got}, but this instance belongs to zone {want}."),
-                (None, None) => unreachable!(),
-            });
+    if !url_masked {
+        if let Ok(url) = reqwest::Url::parse(&url_text) {
+            let hook_zone = zone_of(&url);
+            if hook_zone.as_deref() != zone_id {
+                status.problems.push(match (zone_id, hook_zone.as_deref()) {
+                    (Some(z), None) => format!("The address has no ?zone={z}, so Conduit files this instance's events under Global."),
+                    (None, Some(z)) => format!("The address says ?zone={z}, but this is the global instance."),
+                    (Some(want), Some(got)) => format!("The address says ?zone={got}, but this instance belongs to zone {want}."),
+                    (None, None) => unreachable!(),
+                });
+            }
         }
     }
     if field(hook, "method").and_then(Value::as_i64).is_some_and(|m| m != 1) {
@@ -593,5 +616,23 @@ mod tests {
             assert!(points_at_conduit(&hook(&format!("https://conduit.example.com{path}"), json!({})), ArrApp::Sonarr), "{path}");
         }
         assert!(!points_at_conduit(&hook("https://conduit.example.com/api/webhook/radarr", json!({})), ArrApp::Sonarr));
+    }
+
+    #[test]
+    fn chaptarr_masked_webhook_url_is_recognized_by_name() {
+        let config = AppConfig::default();
+        let mut h = hook("********", json!({}));
+        h["name"] = json!("Conduit");
+        assert!(points_at_conduit(&h, ArrApp::Chaptarr));
+        let s = check(&config, ArrApp::Chaptarr, None, None, &node(), Ok(vec![h.clone()]));
+        assert_eq!(s.state, "connected", "{:?}", s.problems);
+        assert_eq!(s.webhook_name.as_deref(), Some("Conduit"));
+        assert_eq!(s.webhook_url, None);
+
+        // Another masked webhook isn't ours, and a masked URL isn't treated as ours elsewhere.
+        h["name"] = json!("Other");
+        assert!(!points_at_conduit(&h, ArrApp::Chaptarr));
+        h["name"] = json!("Conduit");
+        assert!(!points_at_conduit(&h, ArrApp::Sonarr));
     }
 }

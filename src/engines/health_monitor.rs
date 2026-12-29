@@ -82,6 +82,7 @@ pub async fn run_health_monitor_loop(
                         ArrApp::Sonarr => &stats.sonarr_error,
                         ArrApp::Radarr => &stats.radarr_error,
                         ArrApp::Lidarr => &stats.lidarr_error,
+                        ArrApp::Chaptarr => &stats.chaptarr_error,
                     };
                     let (key, scope) = match instance.zone {
                         Some(zone) => (format!("arr:{}:{}", app.key(), zone.id), zone.name.as_str()),
@@ -93,6 +94,63 @@ pub async fn run_health_monitor_loop(
                     };
                     current_checks.push((key, format!("{} \"{}\" ({})", app.label(), instance.node.name, scope), status));
                 }
+            }
+        }
+
+        // Book library servers: Audiobookshelf and Kavita, when enabled.
+        let book_servers_on = (config.audiobookshelf.enabled && !config.audiobookshelf.url.trim().is_empty())
+            || (config.kavita.enabled && !config.kavita.url.trim().is_empty());
+        let book_tools_on = (config.shelfmark.enabled && !config.shelfmark.url.trim().is_empty())
+            || (config.lazylibrarian.enabled && !config.lazylibrarian.url.trim().is_empty());
+        if book_servers_on || book_tools_on {
+            let (servers, tools) = tokio::join!(
+                async {
+                    if book_servers_on {
+                        crate::engines::book_servers::statuses(&config).await
+                    } else {
+                        Vec::new()
+                    }
+                },
+                async {
+                    if book_tools_on {
+                        crate::engines::book_tools::statuses(&config).await
+                    } else {
+                        Vec::new()
+                    }
+                }
+            );
+            for st in servers {
+                if !st.enabled {
+                    continue;
+                }
+                let (key, display) = match st.server.as_str() {
+                    "audiobookshelf" => ("book:audiobookshelf", "Audiobookshelf"),
+                    "kavita" => ("book:kavita", "Kavita"),
+                    other => (other, other),
+                };
+                let status = if st.online {
+                    ServiceStatus::Online
+                } else {
+                    ServiceStatus::Offline(st.error.unwrap_or_else(|| "didn't answer".to_string()))
+                };
+                current_checks.push((key.to_string(), display.to_string(), status));
+            }
+            for st in tools {
+                if !st.enabled {
+                    continue;
+                }
+                let key = format!("book_tool:{}", st.tool);
+                let display = match st.tool.as_str() {
+                    "shelfmark" => "Shelfmark",
+                    "lazylibrarian" => "LazyLibrarian",
+                    other => other,
+                };
+                let status = if st.online {
+                    ServiceStatus::Online
+                } else {
+                    ServiceStatus::Offline(st.error.unwrap_or_else(|| "didn't answer".to_string()))
+                };
+                current_checks.push((key, display.to_string(), status));
             }
         }
 

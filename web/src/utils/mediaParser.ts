@@ -11,7 +11,7 @@ export interface ParsedMediaInfo {
   displayTitle: string;
   quality?: string;
   releaseGroup?: string;
-  itemType?: 'series' | 'movie' | 'music' | 'unknown';
+  itemType?: 'series' | 'movie' | 'music' | 'books' | 'unknown';
 }
 
 /**
@@ -177,8 +177,11 @@ export function parseMediaRelease(rawName: string, arrGrab?: ArrGrabRecord): Par
     releaseGroup = grpMatch[1];
   }
 
-  const isMusic = arrGrab?.item_type === 'music' || /\b(FLAC|MP3|AAC|ALAC|V0|320kbps|Lossless)\b/i.test(name);
-  const itemType = arrGrab?.item_type === 'music'
+  const isBook = arrGrab?.item_type === 'books' || arrGrab?.item_type === 'book';
+  const isMusic = !isBook && (arrGrab?.item_type === 'music' || /\b(FLAC|MP3|AAC|ALAC|V0|320kbps|Lossless)\b/i.test(name));
+  const itemType = isBook
+    ? 'books'
+    : arrGrab?.item_type === 'music'
     ? 'music'
     : arrGrab?.item_type === 'series'
     ? 'series'

@@ -186,6 +186,8 @@ pub enum GrabKind {
     Any,
     Movie,
     Music,
+    /// A Chaptarr book grab.
+    Books,
     /// Any record of a series.
     Series,
     /// Only a series-level record with no episodes on it (e.g. an Ombi request or SeriesAdd),
@@ -199,6 +201,7 @@ impl GrabKind {
             GrabKind::Any => "any",
             GrabKind::Movie => "movie",
             GrabKind::Music => "music",
+            GrabKind::Books => "books",
             GrabKind::Series => "series",
             GrabKind::SeriesLevel => "series_level",
         }
@@ -264,6 +267,11 @@ pub struct ArrGrabRecord {
     pub artist_id: Option<i64>,
     #[serde(default)]
     pub album_id: Option<i64>,
+    /// Chaptarr's author and book ids for a book grab.
+    #[serde(default)]
+    pub author_id: Option<i64>,
+    #[serde(default)]
+    pub book_id: Option<i64>,
     /// Which configured zone (see `ZoneConfig`) this grab came from, if the webhook that
     /// produced it carried a `?zone=` query param matching a configured zone. `None` for
     /// webhooks with no zone param — the pre-zones default/legacy path.
@@ -573,6 +581,8 @@ impl Database {
                 updated_at TEXT NOT NULL,
                 artist_id INTEGER,
                 album_id INTEGER,
+                book_id INTEGER,
+                author_id INTEGER,
                 zone_id TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_arr_grabs_scene ON arr_grabs(scene_name);
@@ -788,6 +798,8 @@ impl Database {
         let _ = conn.execute("ALTER TABLE arr_grabs ADD COLUMN artist_id INTEGER", []);
         let _ = conn.execute("ALTER TABLE arr_grabs ADD COLUMN album_id INTEGER", []);
         let _ = conn.execute("ALTER TABLE arr_grabs ADD COLUMN zone_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE arr_grabs ADD COLUMN book_id INTEGER", []);
+        let _ = conn.execute("ALTER TABLE arr_grabs ADD COLUMN author_id INTEGER", []);
         let _ = conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1", []);
         let _ = conn.execute("ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'", []);
@@ -1675,8 +1687,8 @@ impl Database {
                     indexer, download_client, download_id, status, re_searched,
                     re_search_count, title, year, overview, poster_url, genres,
                     quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                    mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)
+                    mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)
                 ON CONFLICT(id) DO UPDATE SET
                     event_type = excluded.event_type,
                     status = excluded.status,
@@ -1705,6 +1717,8 @@ impl Database {
                     mattermost_post_id = COALESCE(excluded.mattermost_post_id, arr_grabs.mattermost_post_id),
                     artist_id = COALESCE(excluded.artist_id, arr_grabs.artist_id),
                     album_id = COALESCE(excluded.album_id, arr_grabs.album_id),
+                    book_id = COALESCE(excluded.book_id, arr_grabs.book_id),
+                    author_id = COALESCE(excluded.author_id, arr_grabs.author_id),
                     zone_id = COALESCE(excluded.zone_id, arr_grabs.zone_id),
                     updated_at = excluded.updated_at,
                     payload_json = excluded.payload_json",
@@ -1743,7 +1757,9 @@ impl Database {
                     record.updated_at.to_rfc3339(),
                     record.artist_id,
                     record.album_id,
-                    record.zone_id
+                    record.zone_id,
+                    record.book_id,
+                    record.author_id
                 ],
             )?;
             // Conduit's download client files a placeholder row under the infohash when an Arr app
@@ -1753,7 +1769,7 @@ impl Database {
                 let stub = did.to_ascii_lowercase();
                 if target_id != stub {
                     let n = conn.execute(
-                        "DELETE FROM arr_grabs WHERE id = ?1 AND movie_id IS NULL AND series_id IS NULL AND artist_id IS NULL AND album_id IS NULL",
+                        "DELETE FROM arr_grabs WHERE id = ?1 AND movie_id IS NULL AND series_id IS NULL AND artist_id IS NULL AND album_id IS NULL AND book_id IS NULL AND author_id IS NULL",
                         params![stub],
                     )?;
                     if n > 0 {
@@ -1926,6 +1942,8 @@ impl Database {
             artist_id: row.get(32)?,
             album_id: row.get(33)?,
             zone_id: row.get(34)?,
+            book_id: row.get(35)?,
+            author_id: row.get(36)?,
         })
     }
 
@@ -1937,7 +1955,7 @@ impl Database {
                         indexer, download_client, download_id, status, re_searched,
                         re_search_count, title, year, overview, poster_url, genres,
                         quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                        mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                        mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                  FROM arr_grabs
                  ORDER BY created_at DESC LIMIT ?1"
             )?;
@@ -1965,6 +1983,8 @@ impl Database {
                     sql.push_str(" AND (item_type = 'series' OR item_type = 'tv')");
                 } else if app == "lidarr" || app == "music" {
                     sql.push_str(" AND item_type = 'music'");
+                } else if app == "chaptarr" || app == "books" || app == "book" {
+                    sql.push_str(" AND item_type IN ('books', 'book', 'author', 'ebook', 'audiobook')");
                 }
             }
         }
@@ -1974,7 +1994,7 @@ impl Database {
             if !st_clean.is_empty() && st_clean != "all" {
                 match st_clean.as_str() {
                     "deleted" => {
-                        sql.push_str(" AND (status = 'deleted' OR event_type IN ('MovieDelete', 'SeriesDelete', 'ArtistDelete', 'AlbumDelete', 'MovieFileDelete', 'EpisodeFileDelete', 'TrackFileDelete') OR id IN (SELECT DISTINCT grab_id FROM arr_grab_history WHERE event_type IN ('MovieDelete', 'SeriesDelete', 'ArtistDelete', 'AlbumDelete', 'MovieFileDelete', 'EpisodeFileDelete', 'TrackFileDelete', 'delete', 'deleted') OR status = 'deleted'))");
+                        sql.push_str(" AND (status = 'deleted' OR event_type IN ('MovieDelete', 'SeriesDelete', 'ArtistDelete', 'AlbumDelete', 'BookDelete', 'AuthorDelete', 'MovieFileDelete', 'EpisodeFileDelete', 'TrackFileDelete', 'BookFileDelete') OR id IN (SELECT DISTINCT grab_id FROM arr_grab_history WHERE event_type IN ('MovieDelete', 'SeriesDelete', 'ArtistDelete', 'AlbumDelete', 'BookDelete', 'AuthorDelete', 'MovieFileDelete', 'EpisodeFileDelete', 'TrackFileDelete', 'BookFileDelete', 'delete', 'deleted') OR status = 'deleted'))");
                     }
                     "replaced" => {
                         sql.push_str(" AND (status IN ('replaced', 're-searched') OR re_searched = 1 OR re_search_count > 0 OR id IN (SELECT DISTINCT grab_id FROM arr_grab_history WHERE event_type IN ('ReSearch', 're-search', 're-searched', 'replaced', 'trumped') OR status IN ('re-searched', 'replaced')))");
@@ -2022,7 +2042,7 @@ impl Database {
                                   indexer, download_client, download_id, status, re_searched,
                                   re_search_count, title, year, overview, poster_url, genres,
                                   quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                                  mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                                  mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                            FROM arr_grabs WHERE 1=1".to_string();
 
             let (filter_sql, mut param_values) = Self::pipeline_filter_sql(app_filter, status_filter, search, zone_filter);
@@ -2049,7 +2069,7 @@ impl Database {
                         indexer, download_client, download_id, status, re_searched,
                         re_search_count, title, year, overview, poster_url, genres,
                         quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                        mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                        mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                  FROM arr_grabs WHERE id = ?1",
             )?;
 
@@ -2177,7 +2197,7 @@ impl Database {
                         indexer, download_client, download_id, status, re_searched,
                         re_search_count, title, year, NULL AS overview, poster_url, NULL AS genres,
                         quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                        NULL AS mattermost_post_id, '' AS payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                        NULL AS mattermost_post_id, '' AS payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                  FROM arr_grabs
                  ORDER BY created_at ASC",
             ) else {
@@ -2212,7 +2232,7 @@ impl Database {
                             indexer, download_client, download_id, status, re_searched,
                             re_search_count, title, year, overview, poster_url, genres,
                             quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                            mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                            mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                      FROM arr_grabs
                      WHERE download_id = ?1 COLLATE NOCASE
                      ORDER BY created_at DESC LIMIT 1"
@@ -2261,7 +2281,7 @@ impl Database {
                                 indexer, download_client, download_id, status, re_searched,
                                 re_search_count, title, year, overview, poster_url, genres,
                                 quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                                mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                                mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                          FROM arr_grabs
                          WHERE (scene_name = ?1 COLLATE NOCASE OR release_title = ?1 COLLATE NOCASE OR title = ?1 COLLATE NOCASE)
                            AND (?2 = '' OR download_id IS NULL OR download_id = ''
@@ -2299,7 +2319,7 @@ impl Database {
                                 indexer, download_client, download_id, status, re_searched,
                                 re_search_count, title, year, overview, poster_url, genres,
                                 quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                                mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                                mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                          FROM arr_grabs
                          WHERE series_id = ?1 AND json_valid(episode_ids)
                            AND EXISTS (SELECT 1 FROM json_each(episode_ids) WHERE CAST(value AS INTEGER) = ?2)
@@ -2319,7 +2339,7 @@ impl Database {
                                 indexer, download_client, download_id, status, re_searched,
                                 re_search_count, title, year, overview, poster_url, genres,
                                 quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                                mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                                mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                          FROM arr_grabs
                          WHERE series_id = ?1 AND season_number = ?2 AND (episode_numbers IS NULL OR (json_valid(episode_numbers)
                            AND EXISTS (SELECT 1 FROM json_each(episode_numbers) WHERE CAST(value AS INTEGER) = ?3))) AND zone_id IS ?4
@@ -2381,10 +2401,12 @@ impl Database {
         series_id: Option<i64>,
         artist_id: Option<i64>,
         album_id: Option<i64>,
+        author_id: Option<i64>,
+        book_id: Option<i64>,
         title: Option<&str>,
     ) -> anyhow::Result<Vec<ArrGrabRecord>> {
         self.with_read(|conn| {
-            let has_id = movie_id.is_some() || series_id.is_some() || artist_id.is_some() || album_id.is_some();
+            let has_id = movie_id.is_some() || series_id.is_some() || artist_id.is_some() || album_id.is_some() || author_id.is_some() || book_id.is_some();
             let title_clean = title.unwrap_or("").trim().to_string();
             let mut stmt = conn.prepare_cached(
                 "SELECT id, scene_name, release_title, event_type, item_type,
@@ -2392,18 +2414,20 @@ impl Database {
                         indexer, download_client, download_id, status, re_searched,
                         re_search_count, title, year, overview, poster_url, genres,
                         quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                        mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                        mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                  FROM arr_grabs
-                 WHERE zone_id IS ?7
+                 WHERE zone_id IS ?9
                    AND ((?1 IS NOT NULL AND movie_id = ?1)
                     OR (?2 IS NOT NULL AND series_id = ?2)
                     OR (?3 IS NOT NULL AND artist_id = ?3)
                     OR (?4 IS NOT NULL AND album_id = ?4)
+                    OR (?7 IS NOT NULL AND author_id = ?7)
+                    OR (?8 IS NOT NULL AND book_id = ?8)
                     OR (?5 = 0 AND ?6 != '' AND LOWER(title) = LOWER(?6)))
                  ORDER BY created_at DESC"
             )?;
             let rows = stmt.query_map(
-                params![movie_id, series_id, artist_id, album_id, has_id as i64, title_clean, zone_id],
+                params![movie_id, series_id, artist_id, album_id, has_id as i64, title_clean, author_id, book_id, zone_id],
                 Self::map_arr_grab_row,
             )?;
             Ok(rows.flatten().collect())
@@ -2434,7 +2458,7 @@ impl Database {
                         indexer, download_client, download_id, status, re_searched,
                         re_search_count, title, year, overview, poster_url, genres,
                         quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                        mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                        mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                  FROM arr_grabs
                  WHERE (?7 OR zone_id IS ?8
                         OR (zone_id IS NULL AND substr(id, 1, 5) = 'ombi_' AND movie_id IS NULL
@@ -2449,6 +2473,7 @@ impl Database {
                    AND (?9 = 'any'
                         OR (?9 = 'movie' AND item_type = 'movie')
                         OR (?9 = 'music' AND item_type IN ('music', 'album', 'artist'))
+                        OR (?9 = 'books' AND item_type IN ('books', 'book', 'author', 'ebook', 'audiobook'))
                         OR (?9 IN ('series', 'series_level') AND item_type IN ('series', 'tv')
                             AND (?9 = 'series'
                                  OR (COALESCE(episode_ids, '') IN ('', '[]') AND COALESCE(episode_numbers, '') IN ('', '[]')))))
@@ -2547,7 +2572,7 @@ impl Database {
                                   indexer, download_client, download_id, status, re_searched,
                                   re_search_count, title, year, overview, poster_url, genres,
                                   quality, size_bytes, imdb_id, tmdb_id, tvdb_id, runtime_mins, rating,
-                                  mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id
+                                  mattermost_post_id, payload_json, created_at, updated_at, artist_id, album_id, zone_id, book_id, author_id
                            FROM arr_grabs WHERE 1=1".to_string();
 
             let mut param_vals: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -2570,7 +2595,7 @@ impl Database {
                 if !st_clean.is_empty() && st_clean != "all" {
                     match st_clean.as_str() {
                         "deleted" => {
-                            sql.push_str(" AND (status = 'deleted' OR event_type IN ('MovieDelete', 'SeriesDelete', 'ArtistDelete', 'AlbumDelete', 'MovieFileDelete', 'EpisodeFileDelete', 'TrackFileDelete') OR id IN (SELECT DISTINCT grab_id FROM arr_grab_history WHERE event_type IN ('MovieDelete', 'SeriesDelete', 'ArtistDelete', 'AlbumDelete', 'MovieFileDelete', 'EpisodeFileDelete', 'TrackFileDelete', 'delete', 'deleted') OR status = 'deleted'))");
+                            sql.push_str(" AND (status = 'deleted' OR event_type IN ('MovieDelete', 'SeriesDelete', 'ArtistDelete', 'AlbumDelete', 'BookDelete', 'AuthorDelete', 'MovieFileDelete', 'EpisodeFileDelete', 'TrackFileDelete', 'BookFileDelete') OR id IN (SELECT DISTINCT grab_id FROM arr_grab_history WHERE event_type IN ('MovieDelete', 'SeriesDelete', 'ArtistDelete', 'AlbumDelete', 'BookDelete', 'AuthorDelete', 'MovieFileDelete', 'EpisodeFileDelete', 'TrackFileDelete', 'BookFileDelete', 'delete', 'deleted') OR status = 'deleted'))");
                         }
                         "replaced" => {
                             sql.push_str(" AND (status IN ('replaced', 're-searched') OR re_searched = 1 OR re_search_count > 0 OR id IN (SELECT DISTINCT grab_id FROM arr_grab_history WHERE event_type IN ('ReSearch', 're-search', 're-searched', 'replaced', 'trumped') OR status IN ('re-searched', 'replaced')))");
@@ -3868,6 +3893,7 @@ pub fn canonical_item_type(raw: &str) -> String {
         "series" | "tv" | "show" | "episode" | "anime" => "series".to_string(),
         "movie" | "movies" | "film" => "movie".to_string(),
         "music" | "album" | "artist" => "music".to_string(),
+        "books" | "book" | "author" | "ebook" | "audiobook" | "ebooks" | "audiobooks" => "books".to_string(),
         other => other.to_string(),
     }
 }
@@ -3895,6 +3921,8 @@ mod tests {
             movie_id: None,
             artist_id: None,
             album_id: None,
+            author_id: None,
+            book_id: None,
             zone_id: None,
             season_number: Some(season),
             episode_numbers: episodes.map(|s| s.to_string()),

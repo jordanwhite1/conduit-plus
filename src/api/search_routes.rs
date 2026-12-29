@@ -32,6 +32,7 @@ pub struct UniversalSearchQuery {
 enum ArrKind {
     Sonarr,
     Radarr,
+    Chaptarr,
 }
 
 impl ArrKind {
@@ -39,12 +40,14 @@ impl ArrKind {
         match self {
             ArrKind::Sonarr => "sonarr",
             ArrKind::Radarr => "radarr",
+            ArrKind::Chaptarr => "chaptarr",
         }
     }
     fn lookup_path(self) -> &'static str {
         match self {
             ArrKind::Sonarr => "/api/v3/series/lookup",
             ArrKind::Radarr => "/api/v3/movie/lookup",
+            ArrKind::Chaptarr => "/api/v1/book/lookup",
         }
     }
 }
@@ -73,6 +76,15 @@ pub struct ArrLookupResult {
     /// `in_library`, otherwise its "add new" search prefilled with this title. Admins can add it
     /// from Conduit instead (`POST /api/search/add`).
     pub open_url: String,
+    /// Chaptarr only: the provider key to add this book with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_key: Option<String>,
+    /// Chaptarr only: the author's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Chaptarr only: `audiobook` or `ebook` for this copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema, Default)]
@@ -89,6 +101,8 @@ pub struct UniversalSearchResponse {
     pub history: UniversalSearchHistory,
     pub sonarr: Vec<ArrLookupResult>,
     pub radarr: Vec<ArrLookupResult>,
+    #[serde(default)]
+    pub chaptarr: Vec<ArrLookupResult>,
     /// Non-fatal per-source failures (e.g. a Sonarr instance timed out) — the rest of the
     /// response is still valid, so the UI can show a small inline notice instead of nothing.
     pub warnings: Vec<String>,
@@ -169,6 +183,14 @@ pub async fn universal_search(
     );
     let radarr = lookup_all(&radarr_nodes, q, ArrKind::Radarr, &mut warnings).await;
 
+    let chaptarr_nodes = arr_nodes(
+        config.chaptarr.enabled,
+        config.chaptarr.primary.as_ref(),
+        &config.zones,
+        |z| z.chaptarr.as_ref(),
+    );
+    let chaptarr = lookup_all(&chaptarr_nodes, q, ArrKind::Chaptarr, &mut warnings).await;
+
     Json(UniversalSearchResponse {
         query: q.to_string(),
         torrents,
@@ -179,16 +201,24 @@ pub async fn universal_search(
         },
         sonarr,
         radarr,
+        chaptarr,
         warnings,
     })
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct AddTargetsQuery {
-    /// `radarr` or `sonarr`.
+    /// `radarr`, `sonarr` or `chaptarr`.
     pub app: String,
-    /// TMDB id for a movie, TVDB id for a show.
-    pub id: i64,
+    /// TMDB id for a movie, TVDB id for a show. Books use `key` instead.
+    #[serde(default)]
+    pub id: Option<i64>,
+    /// Chaptarr: the book's provider key (from search).
+    #[serde(default)]
+    pub key: Option<String>,
+    /// Chaptarr: `audiobook` or `ebook`.
+    #[serde(default)]
+    pub media_type: Option<String>,
 }
 
 #[utoipa::path(
@@ -202,8 +232,14 @@ pub struct AddTargetsQuery {
 )]
 pub async fn add_targets(_auth: RequireAdmin, State(state): State<AppState>, Query(q): Query<AddTargetsQuery>) -> Result<Json<Vec<AddTarget>>, ActionError> {
     let app = ArrApp::from_key(&q.app).ok_or_else(|| bad_request("Unknown app"))?;
+    if app == ArrApp::Chaptarr {
+        let key = q.key.as_deref().map(str::trim).filter(|k| !k.is_empty()).ok_or_else(|| bad_request("A book key is needed"))?;
+        let config = state.config.get().await;
+        return intake::add_targets_books(&config, key, q.media_type.as_deref()).await.map(Json).map_err(bad_request);
+    }
+    let id = q.id.ok_or_else(|| bad_request("A catalog id is needed"))?;
     let config = state.config.get().await;
-    intake::add_targets(&config, app, q.id).await.map(Json).map_err(bad_request)
+    intake::add_targets(&config, app, id).await.map(Json).map_err(bad_request)
 }
 
 #[utoipa::path(
@@ -267,8 +303,7 @@ async fn lookup_all(
     let per_node_results = futures_util::future::join_all(calls).await;
 
     let mut merged = Vec::new();
-    let mut seen_ids: std::collections::HashSet<(Option<i64>, Option<i64>)> =
-        std::collections::HashSet::new();
+    let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (node, result) in nodes.iter().zip(per_node_results) {
         match result {
             Ok(items) => {
@@ -276,8 +311,12 @@ async fn lookup_all(
                     // A title matched by more than one configured instance (e.g. the same
                     // library mirrored to a replica) should only show up once.
                     // Items without IDs can't be told apart, so they're all kept.
-                    let no_ids = item.tvdb_id.is_none() && item.tmdb_id.is_none();
-                    if no_ids || seen_ids.insert((item.tvdb_id, item.tmdb_id)) {
+                    let no_ids = item.tvdb_id.is_none() && item.tmdb_id.is_none() && item.catalog_key.is_none();
+                    let dedupe_key = match &item.catalog_key {
+                        Some(k) => format!("book:{k}:{}", item.media_type.as_deref().unwrap_or("")),
+                        None => format!("{:?}:{:?}", item.tvdb_id, item.tmdb_id),
+                    };
+                    if no_ids || seen_ids.insert(dedupe_key) {
                         merged.push(item);
                     }
                 }
@@ -312,13 +351,57 @@ async fn lookup_one(
         return Err(format!("HTTP {}", res.status()));
     }
 
-    let items: Vec<serde_json::Value> =
-        res.json().await.map_err(|e| format!("bad response: {e}"))?;
+    let body: serde_json::Value = res.json().await.map_err(|e| format!("bad response: {e}"))?;
+    let items: Vec<serde_json::Value> = match body {
+        serde_json::Value::Array(a) => a,
+        other => other.get("records").and_then(|r| r.as_array()).cloned().unwrap_or_default(),
+    };
     Ok(items
         .into_iter()
         .take(ARR_LOOKUP_LIMIT)
         .map(|v| map_lookup_result(&v, node, kind, base))
         .collect())
+}
+
+fn book_author_name(v: &serde_json::Value) -> Option<String> {
+    v.pointer("/author/authorName")
+        .and_then(|s| s.as_str())
+        .or_else(|| v.pointer("/author/name").and_then(|s| s.as_str()))
+        .or_else(|| v.get("authorTitle").and_then(|s| s.as_str()))
+        .or_else(|| v.get("authorName").and_then(|s| s.as_str()))
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
+fn book_media_type(v: &serde_json::Value) -> Option<String> {
+    let raw = v.get("mediaType")?;
+    let s = raw.as_str().map(str::to_string).or_else(|| raw.as_i64().map(|n| match n { 0 => "audiobook".into(), 1 => "ebook".into(), other => other.to_string() }))?;
+    let lower = s.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "audiobook" | "audio" => Some("audiobook".to_string()),
+        "ebook" | "e-book" | "book" | "epub" => Some("ebook".to_string()),
+        _ if lower.is_empty() => None,
+        _ => Some(lower),
+    }
+}
+
+/// A stable provider key for a Chaptarr book, usable as its lookup term.
+pub(crate) fn book_catalog_key(v: &serde_json::Value) -> Option<String> {
+    let text = |k: &str| -> Option<String> {
+        let x = v.get(k)?;
+        x.as_str().map(str::to_string).or_else(|| x.as_i64().map(|i| i.to_string())).filter(|s| !s.trim().is_empty())
+    };
+    if let Some(id) = text("hardcoverBookId") {
+        return Some(format!("hc:{id}"));
+    }
+    if let Some(id) = text("goodreadsWorkId").or_else(|| text("goodreadsBookId")) {
+        return Some(format!("gr:{id}"));
+    }
+    text("foreignBookId")
+        .or_else(|| text("foreignEditionId"))
+        .or_else(|| text("openLibraryWorkId"))
+        .or_else(|| text("googleBooksId"))
+        .or_else(|| text("asin"))
 }
 
 fn map_lookup_result(
@@ -337,6 +420,20 @@ fn map_lookup_result(
     let tmdb_id = v.get("tmdbId").and_then(|t| t.as_i64());
     let title_slug = v.get("titleSlug").and_then(|t| t.as_str());
 
+    let year = if kind == ArrKind::Chaptarr {
+        v.get("releaseDate")
+            .or_else(|| v.pointer("/author/releaseDate"))
+            .and_then(|d| d.as_str())
+            .and_then(|d| d.chars().take(4).collect::<String>().parse::<i64>().ok())
+            .or_else(|| v.get("year").and_then(|y| y.as_i64()))
+    } else {
+        v.get("year").and_then(|y| y.as_i64())
+    };
+
+    let catalog_key = (kind == ArrKind::Chaptarr).then(|| book_catalog_key(v)).flatten();
+    let author = (kind == ArrKind::Chaptarr).then(|| book_author_name(v)).flatten();
+    let media_type = (kind == ArrKind::Chaptarr).then(|| book_media_type(v)).flatten();
+
     let open_url = match (library_id, kind) {
         (Some(_), ArrKind::Sonarr) => title_slug
             .map(|s| format!("{base}/series/{s}"))
@@ -344,6 +441,9 @@ fn map_lookup_result(
         (Some(_), ArrKind::Radarr) => tmdb_id
             .map(|id| format!("{base}/movie/{id}"))
             .unwrap_or_else(|| format!("{base}/movie")),
+        (Some(_), ArrKind::Chaptarr) => title_slug
+            .map(|s| format!("{base}/book/{s}"))
+            .unwrap_or_else(|| format!("{base}/book")),
         (None, _) => format!("{base}/add/new?term={}", urlencoding_light(&title)),
     };
 
@@ -353,7 +453,7 @@ fn map_lookup_result(
         in_library: library_id.is_some(),
         library_id,
         title,
-        year: v.get("year").and_then(|y| y.as_i64()),
+        year,
         overview: v.get("overview").and_then(|o| o.as_str()).map(String::from),
         poster_url: crate::api::arr_routes::extract_poster_url(Some(v)),
         tvdb_id,
@@ -364,6 +464,9 @@ fn map_lookup_result(
             .then(|| v.get("network").and_then(|n| n.as_str()).map(String::from))
             .flatten(),
         open_url,
+        catalog_key,
+        author,
+        media_type,
     }
 }
 
@@ -478,5 +581,31 @@ mod tests {
         let v = serde_json::json!({"id": 0, "title": "A Movie", "tmdbId": 123, "network": "should be ignored"});
         let r = map_lookup_result(&v, &n, ArrKind::Radarr, "http://radarr.local:7878");
         assert_eq!(r.network, None);
+    }
+
+    #[test]
+    fn chaptarr_books_get_an_author_format_and_provider_key() {
+        let n = node("Chaptarr", "http://chaptarr.local:8787");
+        let v = serde_json::json!({
+            "id": 0,
+            "title": "The Way of Kings",
+            "titleSlug": "the-way-of-kings",
+            "releaseDate": "2010-08-31T00:00:00Z",
+            "mediaType": "audiobook",
+            "hardcoverBookId": "12345",
+            "foreignBookId": "gr-999",
+            "author": { "authorName": "Brandon Sanderson" },
+            "images": [{ "coverType": "poster", "remoteUrl": "https://example.test/cover.jpg" }]
+        });
+        let r = map_lookup_result(&v, &n, ArrKind::Chaptarr, "http://chaptarr.local:8787");
+        assert!(!r.in_library);
+        assert_eq!(r.source, "chaptarr");
+        assert_eq!(r.author.as_deref(), Some("Brandon Sanderson"));
+        assert_eq!(r.media_type.as_deref(), Some("audiobook"));
+        assert_eq!(r.catalog_key.as_deref(), Some("hc:12345"));
+        assert_eq!(r.year, Some(2010));
+        assert_eq!(r.poster_url.as_deref(), Some("https://example.test/cover.jpg"));
+        assert_eq!(book_catalog_key(&serde_json::json!({ "goodreadsWorkId": "77" })).as_deref(), Some("gr:77"));
+        assert_eq!(book_catalog_key(&serde_json::json!({ "foreignBookId": "abc" })).as_deref(), Some("abc"));
     }
 }

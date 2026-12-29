@@ -1579,6 +1579,8 @@ pub async fn perform_enrichment_for_torrent(
             movie_id: None,
             artist_id: None,
             album_id: None,
+            author_id: None,
+            book_id: None,
             zone_id: match_zone,
             season_number: final_season,
             episode_numbers: final_episodes,
@@ -1674,6 +1676,8 @@ pub async fn perform_enrichment_for_torrent(
             movie_id: radarr_match.movie_id,
             artist_id: None,
             album_id: None,
+            author_id: None,
+            book_id: None,
             zone_id: match_zone,
             season_number: None,
             episode_numbers: None,
@@ -1774,7 +1778,7 @@ pub async fn perform_enrichment_for_torrent(
 
     // One catalog lookup is enough: they all search the same public catalog. Ask the instance of
     // the fetcher's zone, since the result also carries that instance's own item id.
-    let [sonarr, radarr, lidarr] = ArrApp::ALL.map(|app| config.arr_instances_for_fetcher(app, node).into_iter().next());
+    let [sonarr, radarr, lidarr, _chaptarr] = ArrApp::ALL.map(|app| config.arr_instances_for_fetcher(app, node).into_iter().next());
     let series = match sonarr {
         Some(i) if is_likely_series => lookup_sonarr(i.node, &query, hint_year).await.map(|v| (v, i.zone_id())),
         _ => None,
@@ -1818,6 +1822,8 @@ pub async fn perform_enrichment_for_torrent(
                 movie_id: None,
                 artist_id: None,
                 album_id: None,
+                author_id: None,
+                book_id: None,
                 zone_id: match_zone,
                 season_number: parsed_season,
                 episode_numbers: parsed_episodes.clone(),
@@ -1921,6 +1927,8 @@ pub async fn perform_enrichment_for_torrent(
             movie_id: first.get("id").and_then(|v| v.as_i64()),
             artist_id: None,
             album_id: None,
+            author_id: None,
+            book_id: None,
             zone_id: match_zone,
             season_number: None,
             episode_numbers: None,
@@ -2028,6 +2036,8 @@ pub async fn perform_enrichment_for_torrent(
             movie_id: None,
             artist_id: lidarr_artist_id,
             album_id: lidarr_album_id,
+            author_id: None,
+            book_id: None,
             zone_id: match_zone,
             season_number: None,
             episode_numbers: None,

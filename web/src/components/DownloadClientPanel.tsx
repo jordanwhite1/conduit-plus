@@ -104,9 +104,16 @@ export const DownloadClientPanel: React.FC<{
     try {
       const r = await inspectDownloadClients(app, zoneId);
       setInspect(r);
-      if (!pathFrom && !pathTo && r.suggested_path_from && r.suggested_path_to) {
-        setPathFrom(r.suggested_path_from);
-        setPathTo(r.suggested_path_to);
+      const savedFrom = c.path_from || '';
+      const savedTo = c.path_to || '';
+      const fieldsEmpty = !pathFrom && !pathTo;
+      const unchangedFromSaved = pathFrom === savedFrom && pathTo === savedTo;
+      // Auto-fill when blank, or replace an unchanged saved mapping with a verified suggestion.
+      if (r.suggested_path_from && r.suggested_path_to && (fieldsEmpty || (unchangedFromSaved && r.suggested_mapping_verified))) {
+        if (r.suggested_path_from !== pathFrom || r.suggested_path_to !== pathTo) {
+          setPathFrom(r.suggested_path_from);
+          setPathTo(r.suggested_path_to);
+        }
       }
       if (thenConfirm) setConfirming(true);
     } catch (e) {
@@ -228,10 +235,41 @@ export const DownloadClientPanel: React.FC<{
           <input id={`dl-${app}-${zoneId}-to`} value={pathTo} placeholder="/queue" onChange={(e) => setPathTo(e.target.value)} className={`${inputCls} font-mono`} />
         </div>
       </div>
-      <p className="text-[11px] text-slate-500">
-        The fetcher's done-hook copies each finished download into a queue folder. Fill these in when {label} sees that folder at a different path; leave them empty when the paths are the same.
-        {inspect?.suggested_path_from && inspect.suggested_path_to && ` From ${label}'s Blackhole settings: ${inspect.suggested_path_from} → ${inspect.suggested_path_to}.`}
-      </p>
+      <div className="space-y-1 text-[11px] text-slate-500">
+        <p>
+          The fetcher's done-hook copies each finished download into a queue folder. Fill these in when {label} sees that folder at a different path; leave them empty when the paths are the same.
+        </p>
+        {inspect?.no_mapping_needed && (
+          <p className="text-emerald-400">
+            ✓ {label} already sees Conduit's queue folders at the same paths; no mapping is needed.
+            {(pathFrom || pathTo) && (
+              <button type="button" onClick={() => { setPathFrom(''); setPathTo(''); }} className="ml-2 font-semibold text-brand-400 underline hover:text-brand-300">
+                Clear mapping
+              </button>
+            )}
+          </p>
+        )}
+        {inspect?.suggested_path_from && inspect.suggested_path_to && (
+          <p className={inspect.suggested_mapping_verified ? 'text-emerald-400' : 'text-amber-300'}>
+            Suggested from {label}'s Blackhole settings: <code>{inspect.suggested_path_from}</code> → <code>{inspect.suggested_path_to}</code>
+            {inspect.suggested_mapping_verified ? ' (verified)' : ' (not verified yet)'}.
+            {(pathFrom !== inspect.suggested_path_from || pathTo !== inspect.suggested_path_to) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (inspect.suggested_path_from && inspect.suggested_path_to) {
+                    setPathFrom(inspect.suggested_path_from);
+                    setPathTo(inspect.suggested_path_to);
+                  }
+                }}
+                className="ml-2 font-semibold text-brand-400 underline hover:text-brand-300"
+              >
+                Use suggestion
+              </button>
+            )}
+          </p>
+        )}
+      </div>
 
       {changed && (
         <div className="flex justify-end">

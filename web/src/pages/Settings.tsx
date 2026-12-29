@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldBan, Server, FolderSync, Tv, Film, Bell, Sliders, Key, Shield, Save,   CheckCircle2, XCircle, X, Cpu, Boxes, Users } from 'lucide-react';
+import { ShieldBan, Server, FolderSync, Tv, Film, Bell, Sliders, Key, Shield, Save, CheckCircle2, XCircle, X, Cpu, Boxes, Users, BookOpen } from 'lucide-react';
 import { updateNodeBlocklist } from '../services/api';
 import { notify } from '../context/ToastContext';
 import { useSettingsState, type SettingsGuide } from './settings/state';
@@ -9,6 +9,7 @@ export type { SettingsTab, SettingsGuide } from './settings/state';
 const NodesTab = React.lazy(() => import('./settings/NodesTab'));
 const ArrTab = React.lazy(() => import('./settings/ArrTab'));
 const ZonesTab = React.lazy(() => import('./settings/ZonesTab'));
+const BookServersTab = React.lazy(() => import('./settings/BookServersTab'));
 const SyncTab = React.lazy(() => import('./settings/SyncTab'));
 const PlexTraktTab = React.lazy(() => import('./settings/PlexTraktTab'));
 const NotifyTab = React.lazy(() => import('./settings/NotifyTab'));
@@ -117,6 +118,7 @@ export const Settings: React.FC<{ guide?: SettingsGuide }> = ({ guide }) => {
           { id: 'nodes', label: 'Retrievers', icon: Server },
           { id: 'arr', label: 'Arr Stack', icon: Tv },
           { id: 'zones', label: 'Zones', icon: Boxes },
+          { id: 'book_servers', label: 'Book Servers', icon: BookOpen },
           { id: 'sync', label: 'Node Media Routing', icon: FolderSync },
           { id: 'plex_trakt', label: 'Plex & Trakt', icon: Film },
           { id: 'notify', label: 'Notifications', icon: Bell },
@@ -163,6 +165,12 @@ export const Settings: React.FC<{ guide?: SettingsGuide }> = ({ guide }) => {
       {tab === 'zones' && (
         <React.Suspense fallback={<TabLoading />}>
           <ZonesTab s={s} config={config} />
+        </React.Suspense>
+      )}
+
+      {tab === 'book_servers' && (
+        <React.Suspense fallback={<TabLoading />}>
+          <BookServersTab config={config} setConfig={s.setConfig} />
         </React.Suspense>
       )}
 

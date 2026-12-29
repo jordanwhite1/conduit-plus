@@ -6,6 +6,7 @@ import {
   Film,
   Tv,
   Music,
+  BookOpen,
   CheckCircle,
   Clock,
   AlertTriangle,
@@ -45,7 +46,7 @@ export const PipelineBrowser: React.FC<PipelineBrowserProps> = ({ onViewTorrent,
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [appFilter, setAppFilter] = useState<'all' | 'radarr' | 'sonarr' | 'lidarr'>('all');
+  const [appFilter, setAppFilter] = useState<'all' | 'radarr' | 'sonarr' | 'lidarr' | 'chaptarr'>('all');
   // The dashboard's "See all" asks for the attention view.
   const [statusFilter, setStatusFilter] = useState<string>(() => sessionStorage.getItem('pipeline_show') ?? 'all');
   useEffect(() => sessionStorage.removeItem('pipeline_show'), []);
@@ -198,6 +199,7 @@ export const PipelineBrowser: React.FC<PipelineBrowserProps> = ({ onViewTorrent,
   const movieCount = items.filter((i) => i.item_type === 'movie').length;
   const seriesCount = items.filter((i) => i.item_type === 'series' || i.item_type === 'tv').length;
   const musicCount = items.filter((i) => i.item_type === 'music').length;
+  const bookCount = items.filter((i) => i.item_type === 'books' || i.item_type === 'book').length;
 
   const formatSize = (bytes?: number) => {
     if (!bytes || bytes <= 0) return 'N/A';
@@ -306,6 +308,16 @@ export const PipelineBrowser: React.FC<PipelineBrowserProps> = ({ onViewTorrent,
             <div className="text-xs text-slate-400 font-medium">Lidarr Music</div>
           </div>
         </div>
+
+        <div className="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-4 flex items-center space-x-4">
+          <div className="w-12 h-12 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-300">
+            <BookOpen className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="text-2xl font-bold text-white tracking-tight">{bookCount}</div>
+            <div className="text-xs text-slate-400 font-medium">Chaptarr Books</div>
+          </div>
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -354,6 +366,17 @@ export const PipelineBrowser: React.FC<PipelineBrowserProps> = ({ onViewTorrent,
           >
             <Music className="w-3.5 h-3.5" />
             <span>Lidarr Music</span>
+          </button>
+          <button
+            onClick={() => setAppFilter('chaptarr')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all ${
+              appFilter === 'chaptarr'
+                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Chaptarr Books</span>
           </button>
         </div>
 
@@ -408,10 +431,11 @@ export const PipelineBrowser: React.FC<PipelineBrowserProps> = ({ onViewTorrent,
           <div className="text-4xl mb-3">🐕🐾</div>
           <h3 className="text-base font-semibold text-slate-300">No media items found in Conduit's trail</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm">
-            Make sure your Sonarr, Radarr, or Lidarr webhooks are configured to point to{' '}
+            Make sure your Sonarr, Radarr, Lidarr or Chaptarr webhooks are configured to point to{' '}
             <code className="text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded">/api/sonarr/inbound</code>,{' '}
-            <code className="text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded">/api/radarr/inbound</code>, or{' '}
-            <code className="text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded">/api/lidarr/inbound</code>.
+            <code className="text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded">/api/radarr/inbound</code>,{' '}
+            <code className="text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded">/api/lidarr/inbound</code>, or{' '}
+            <code className="text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded">/api/chaptarr/inbound</code>.
           </p>
         </div>
       ) : (

@@ -224,6 +224,7 @@ fn media_type_for(app: ArrApp) -> &'static str {
         ArrApp::Sonarr => "tv",
         ArrApp::Radarr => "movie",
         ArrApp::Lidarr => "music",
+        ArrApp::Chaptarr => "books",
     }
 }
 
@@ -475,6 +476,9 @@ pub struct FetcherSetupStatus {
     pub download_dir: Option<String>,
     pub hook_enabled: Option<bool>,
     pub hook_filename: Option<String>,
+    /// Arguments RDTClient passes to its done-hook, when it reports them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_args: Option<String>,
     /// Where the guide installs the script: `<config_dir>/conduit-fetch-hook.sh`.
     pub suggested_script_path: String,
     pub queue_dirs: Vec<QueueDirInfo>,
@@ -524,7 +528,7 @@ pub async fn get_setup_status(_admin: RequireAdmin, State(state): State<AppState
         node: key.clone(),
         name: node_cfg.name.clone(),
         client_type: format!("{:?}", node_cfg.client_type).to_lowercase(),
-        hook_switch_supported: node_cfg.client_type != RetrieverClientType::Synapse,
+        hook_switch_supported: !matches!(node_cfg.client_type, RetrieverClientType::Synapse | RetrieverClientType::RdtClient),
         reachable: false,
         error: None,
         version: None,
@@ -532,6 +536,7 @@ pub async fn get_setup_status(_admin: RequireAdmin, State(state): State<AppState
         download_dir: None,
         hook_enabled: None,
         hook_filename: None,
+        hook_args: None,
         suggested_script_path: format!("/config/{HOOK_FILE_NAME}"),
         queue_dirs: queue_dirs_for_node(&config, &key),
         last_check: None,
@@ -553,6 +558,15 @@ pub async fn get_setup_status(_admin: RequireAdmin, State(state): State<AppState
                     status.config_dir = session_str(&session, &["config-dir", "config_dir"]);
                     status.hook_enabled = session_bool(&session, &["script-torrent-done-enabled", "script_torrent_done_enabled"]);
                     status.hook_filename = session_str(&session, &["script-torrent-done-filename", "script_torrent_done_filename"]);
+                } else if node_cfg.client_type == RetrieverClientType::RdtClient {
+                    match client.done_script(&status.suggested_script_path).await {
+                        Ok(script) => {
+                            status.hook_enabled = Some(script.is_some());
+                            status.hook_filename = script;
+                            status.hook_args = client.done_script_args().await.ok().flatten();
+                        }
+                        Err(e) => status.error = Some(format!("Couldn't read {}'s settings: {e}", node_cfg.name)),
+                    }
                 } else if status.hook_switch_supported {
                     match client.done_script(&status.suggested_script_path).await {
                         Ok(script) => {
@@ -707,6 +721,12 @@ pub async fn set_hook(
     let Some((key, node_cfg)) = find_node(&config, &node) else { return not_found() };
     if node_cfg.client_type == RetrieverClientType::Synapse {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("{} is Synapse, which asks Conduit itself and needs no script. Turn on [lifecycle.instructions] in its config file.", node_cfg.name)}))).into_response();
+    }
+    if node_cfg.client_type == RetrieverClientType::RdtClient {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!(
+            "{} is RDTClient, which runs its finish hook from its own settings. Set RunOnTorrentCompleteFileName to the script path and RunOnTorrentCompleteArguments to --name %N --hash %I --dir %R --node {} --source %F in RDTClient's Settings -> Download Client, as the setup guide shows.",
+            node_cfg.name, key
+        )}))).into_response();
     }
     let Some(client) = pool.get_client(key) else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("{} is turned off or hasn't connected yet.", node_cfg.name)}))).into_response();

@@ -51,6 +51,18 @@ pub trait TorrentClientTrait: Send + Sync {
         download_dir: Option<&str>,
         paused: bool,
     ) -> anyhow::Result<serde_json::Value>;
+    /// Adds a torrent with the given client-side category (when the backend supports one).
+    /// Backends that have no category concept ignore it.
+    async fn add_torrent_with_category(
+        &self,
+        magnet_or_url: Option<&str>,
+        metainfo_b64: Option<&str>,
+        download_dir: Option<&str>,
+        paused: bool,
+        _category: Option<&str>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.add_torrent(magnet_or_url, metainfo_b64, download_dir, paused).await
+    }
     async fn start_torrents(&self, ids: &[i64], now: bool) -> anyhow::Result<()>;
     async fn stop_torrents(&self, ids: &[i64]) -> anyhow::Result<()>;
     async fn verify_torrents(&self, ids: &[i64]) -> anyhow::Result<()>;
@@ -70,6 +82,10 @@ pub trait TorrentClientTrait: Send + Sync {
     /// the way it needs, else whatever is there. `None` when nothing is.
     async fn done_script(&self, _script: &str) -> anyhow::Result<Option<String>> {
         Err(crate::models::unsupported(format!("Conduit can't read {}'s done-script setting", self.client_type())))
+    }
+    /// The arguments the fetcher passes to its done script, when it can report them (RDTClient).
+    async fn done_script_args(&self) -> anyhow::Result<Option<String>> {
+        Ok(None)
     }
     /// Runs `script` when a download finishes, or stops running it.
     async fn set_done_script(&self, _script: &str, _enabled: bool) -> anyhow::Result<()> {

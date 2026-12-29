@@ -4,6 +4,8 @@ pub mod fetcher_setup_routes;
 pub mod arr_routes;
 pub mod auth_routes;
 pub mod blocklist_routes;
+pub mod book_server_routes;
+pub mod book_tool_routes;
 pub mod integration_routes;
 pub mod metrics_routes;
 pub mod node_routes;
@@ -123,6 +125,15 @@ pub fn build_api_router(state: AppState) -> Router {
         .route("/api/webhook/lidarr", post(arr_routes::lidarr_inbound))
         .route("/api/webhooks/lidarr", post(arr_routes::lidarr_inbound))
         .route("/webhook/lidarr", post(arr_routes::lidarr_inbound))
+        .route("/api/chaptarr/inbound", post(arr_routes::chaptarr_inbound))
+        .route("/api/webhook/chaptarr", post(arr_routes::chaptarr_inbound))
+        .route("/api/webhooks/chaptarr", post(arr_routes::chaptarr_inbound))
+        .route("/webhook/chaptarr", post(arr_routes::chaptarr_inbound))
+        .route("/api/book-servers/status", get(book_server_routes::get_status))
+        .route("/api/book-servers/test", post(book_server_routes::test_connection))
+        .route("/api/book-tools/status", get(book_tool_routes::get_status))
+        .route("/api/book-tools/test", post(book_tool_routes::test_connection))
+        .route("/api/book-tools/rescan", post(book_tool_routes::rescan))
         .route("/api/arr/test-connection", post(arr_routes::test_arr_connection))
         .route("/api/arr/callbacks", get(arr_callback_routes::get_callbacks))
         .route("/api/arr/callbacks/setup", post(arr_callback_routes::setup_callback))

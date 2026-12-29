@@ -18,7 +18,7 @@ export default function ZonesTab({ s, config }: { s: SettingsState; config: AppC
     <>
       <div className="space-y-6 max-w-5xl">
         <div className="rounded-xl border border-purple-500/20 bg-purple-500/10 p-4 text-xs text-purple-300 leading-relaxed">
-          <strong>Zones</strong> let you run fully independent stacks (e.g. a "General Library" and a "4K Library"), each with its own Sonarr/Radarr/Lidarr instance and a subset of your Plex servers and fetcher nodes. Point each zone's Sonarr/Radarr/Lidarr webhook at the zone-specific URL below — Conduit tags every grab with its zone, and the sidebar zone switcher filters the Dashboard, Pipeline, and Fetchers views. Leave this empty if you only run one stack; nothing here is required.
+          <strong>Zones</strong> let you run fully independent stacks (e.g. a "General Library" and a "4K Library"), each with its own Sonarr/Radarr/Lidarr/Chaptarr instance and a subset of your Plex servers and fetcher nodes. Point each zone's Sonarr/Radarr/Lidarr/Chaptarr webhook at the zone-specific URL below — Conduit tags every grab with its zone, and the sidebar zone switcher filters the Dashboard, Pipeline, and Fetchers views. Leave this empty if you only run one stack; nothing here is required.
         </div>
 
         <div className="flex items-center justify-between">
@@ -96,8 +96,8 @@ export default function ZonesTab({ s, config }: { s: SettingsState; config: AppC
               </div>
 
               {/* Instances assigned to this zone (managed on the Arr tab) */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {(['sonarr', 'radarr', 'lidarr'] as const).map((app) => (
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                {(['sonarr', 'radarr', 'lidarr', 'chaptarr'] as const).map((app) => (
                   <div key={app} className="space-y-1 rounded-xl border border-slate-800 bg-slate-800/40 p-3.5">
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400 capitalize">{app}</span>
                     {zone[app] ? (
@@ -128,14 +128,14 @@ export default function ZonesTab({ s, config }: { s: SettingsState; config: AppC
                 <input
                   type="password"
                   value={zone.webhook_secret || ''}
-                  placeholder="Shared secret for this zone's Sonarr/Radarr/Lidarr inbound webhooks"
+                  placeholder="Shared secret for this zone's Sonarr/Radarr/Lidarr/Chaptarr inbound webhooks"
                   onChange={(e) => updateZone({ webhook_secret: e.target.value })}
                   className="w-full rounded-lg border border-slate-700 bg-slate-800 py-1.5 px-3 text-sm text-slate-200 focus:border-brand-500 focus:outline-none"
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {(['sonarr', 'radarr', 'lidarr'] as const).map((app) => {
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                {(['sonarr', 'radarr', 'lidarr', 'chaptarr'] as const).map((app) => {
                   const url = `${window.location.origin}/api/${app}/inbound?zone=${encodeURIComponent(zone.id)}`;
                   const key = `${zone.id}:${app}`;
                   return (

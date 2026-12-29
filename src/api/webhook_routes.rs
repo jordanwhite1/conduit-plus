@@ -645,6 +645,8 @@ pub async fn ombi_inbound(
                     movie_id: None,
                     artist_id: None,
                     album_id: None,
+                    author_id: None,
+                    book_id: None,
                     zone_id: None,
                     season_number: None,
                     episode_numbers: None,

@@ -44,6 +44,10 @@ fn items_in(app: ArrApp, p: &Value) -> Vec<WatchItem> {
             .iter()
             .filter_map(|a| Some(WatchItem { id: id_of(a)?, label: a["title"].as_str().unwrap_or("an album").to_string(), ..Default::default() }))
             .collect(),
+        ArrApp::Chaptarr => list("books", "book")
+            .iter()
+            .filter_map(|b| Some(WatchItem { id: id_of(b)?, label: b["title"].as_str().unwrap_or("a book").to_string(), ..Default::default() }))
+            .collect(),
     }
 }
 
@@ -56,13 +60,15 @@ pub(super) fn from_grab(app: ArrApp, zone: Option<&str>, p: &Value, now: DateTim
         ArrApp::Radarr => &p["movie"],
         ArrApp::Sonarr => &p["series"],
         ArrApp::Lidarr => &p["artist"],
+        ArrApp::Chaptarr => &p["author"],
     };
-    let name = owner["title"].as_str().or(owner["name"].as_str()).unwrap_or("Something").to_string();
+    let name = owner["title"].as_str().or(owner["name"].as_str()).or(owner["authorName"].as_str()).unwrap_or("Something").to_string();
     let title = match (app, items.as_slice()) {
         (ArrApp::Radarr, _) => owner["year"].as_i64().filter(|y| *y > 0).map_or(name.clone(), |y| format!("{name} ({y})")),
+        (ArrApp::Chaptarr, [one]) => format!("{} - {}", name, one.label),
         (_, [one]) => format!("{name} {}", one.label),
         (ArrApp::Sonarr, [first, ..]) if items.iter().all(|i| i.season == first.season) => format!("{name} season {} ({} episodes)", first.season.unwrap_or(0), items.len()),
-        (_, many) => format!("{name} ({} {})", many.len(), if app == ArrApp::Lidarr { "albums" } else { "episodes" }),
+        (_, many) => format!("{name} ({} {})", many.len(), if app == ArrApp::Lidarr { "albums" } else if app == ArrApp::Chaptarr { "books" } else { "episodes" }),
     };
     let mut guids = Vec::new();
     for (key, scheme) in [("tmdbId", "tmdb"), ("tvdbId", "tvdb")] {
@@ -123,7 +129,7 @@ pub fn on_arr_event(db: &Database, app: ArrApp, zone: Option<&str>, event: &str,
         let ids: HashSet<i64> = items_in(app, p).iter().map(|i| i.id).collect();
         drop_items(db, mine, &ids)
     } else if is("SeriesDelete") || is("ArtistDelete") {
-        let parent = id_of(&p[if app == ArrApp::Sonarr { "series" } else { "artist" }]);
+        let parent = id_of(&p[if app == ArrApp::Sonarr { "series" } else if app == ArrApp::Chaptarr { "author" } else { "artist" }]);
         db.grab_watch_update_open(|w| w.closed |= mine(w) && parent.is_some() && w.parent_id == parent)
     } else if (is("MovieFileDelete") || is("EpisodeFileDelete")) && !p["deleteReason"].as_str().is_some_and(|r| r.eq_ignore_ascii_case("upgrade")) {
         // Deleted again after it was imported: it isn't meant to be in Plex any more.
@@ -307,6 +313,7 @@ async fn check_history(config: &AppConfig, db: &Database, w: &mut GrabWatch, app
         ArrApp::Radarr => "movieId",
         ArrApp::Sonarr => "episodeId",
         ArrApp::Lidarr => "albumId",
+        ArrApp::Chaptarr => "bookId",
     };
     let mut imported = HashSet::new();
     let mut last: Option<DateTime<Utc>> = None;
@@ -339,7 +346,7 @@ pub(crate) async fn ask_plex(config: &AppConfig, w: &mut GrabWatch, app: ArrApp,
     let kind = match app {
         ArrApp::Radarr => "movie",
         ArrApp::Sonarr => "show",
-        ArrApp::Lidarr => return PlexAnswer::NotKept,
+        ArrApp::Lidarr | ArrApp::Chaptarr => return PlexAnswer::NotKept,
     };
     if !config.plex.enabled || nodes.is_empty() {
         return PlexAnswer::NotKept;

@@ -112,8 +112,8 @@ export default function NodesTab({ s, config }: { s: SettingsState; config: AppC
                   <select
                     value={node.client_type || 'transmission'}
                     onChange={(e) => {
-                      const nextType = e.target.value as 'transmission' | 'qbittorrent' | 'deluge' | 'synapse';
-                      const knownDefaultPorts = [9091, 8080, 8112, 50051];
+                      const nextType = e.target.value as 'transmission' | 'qbittorrent' | 'deluge' | 'synapse' | 'rdtclient';
+                      const knownDefaultPorts = [9091, 8080, 8112, 50051, 6500];
                       let defaultPort = node.port;
                       let defaultRpc: string;
                       if (nextType === 'qbittorrent') {
@@ -122,6 +122,10 @@ export default function NodesTab({ s, config }: { s: SettingsState; config: AppC
                       } else if (nextType === 'deluge') {
                         if (knownDefaultPorts.includes(defaultPort)) defaultPort = 8112;
                         defaultRpc = '/json';
+                      } else if (nextType === 'rdtclient') {
+                        if (knownDefaultPorts.includes(defaultPort)) defaultPort = 6500;
+                        // RDTClient serves a qBittorrent-compatible API under /api/v2.
+                        defaultRpc = '/api/v2';
                       } else if (nextType === 'synapse') {
                         // gRPC, not a path-addressed HTTP RPC endpoint — rpc_path doesn't apply.
                         if (knownDefaultPorts.includes(defaultPort)) defaultPort = 50051;
@@ -143,6 +147,7 @@ export default function NodesTab({ s, config }: { s: SettingsState; config: AppC
                     <option value="transmission">Transmission</option>
                     <option value="qbittorrent">qBittorrent (Web v2)</option>
                     <option value="deluge">Deluge (Web RPC)</option>
+                    <option value="rdtclient">RDTClient (Debrid)</option>
                     <option value="synapse">Synapse (gRPC)</option>
                   </select>
                 </div>
@@ -151,6 +156,7 @@ export default function NodesTab({ s, config }: { s: SettingsState; config: AppC
                   <input
                     type="text"
                     value={node.host}
+                    placeholder={node.client_type === 'rdtclient' ? 'rdtclient.local' : ''}
                     onChange={(e) => {
                       setConfig({
                         ...config,
@@ -178,11 +184,13 @@ export default function NodesTab({ s, config }: { s: SettingsState; config: AppC
 
               <div className="grid grid-cols-2 gap-3">
                 <div className={node.client_type === 'synapse' ? 'opacity-40' : ''}>
-                  <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">RPC Username</label>
+                  <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                    {node.client_type === 'rdtclient' ? 'Username' : 'RPC Username'}
+                  </label>
                   <input
                     type="text"
                     disabled={node.client_type === 'synapse'}
-                    placeholder={node.client_type === 'synapse' ? 'Not used by Synapse' : ''}
+                    placeholder={node.client_type === 'synapse' ? 'Not used by Synapse' : node.client_type === 'rdtclient' ? 'RDTClient web UI username' : ''}
                     value={node.username || ''}
                     onChange={(e) => {
                       setConfig({
@@ -195,11 +203,17 @@ export default function NodesTab({ s, config }: { s: SettingsState; config: AppC
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
-                    {node.client_type === 'synapse' ? 'Auth Token (optional)' : 'RPC Password'}
+                    {node.client_type === 'synapse' ? 'Auth Token (optional)' : node.client_type === 'rdtclient' ? 'Password' : 'RPC Password'}
                   </label>
                   <input
                     type="password"
-                    placeholder={node.client_type === 'synapse' ? 'Matches [rpc].auth_token in synapse.toml, if set' : ''}
+                    placeholder={
+                      node.client_type === 'synapse'
+                        ? 'Matches [rpc].auth_token in synapse.toml, if set'
+                        : node.client_type === 'rdtclient'
+                          ? 'RDTClient web UI password (leave both empty if RDTClient auth is None)'
+                          : ''
+                    }
                     value={node.password || ''}
                     onChange={(e) => {
                       setConfig({
@@ -211,6 +225,15 @@ export default function NodesTab({ s, config }: { s: SettingsState; config: AppC
                   />
                 </div>
               </div>
+
+              {node.client_type === 'rdtclient' && (
+                <p className="text-[11px] text-slate-500">
+                  Uses RDTClient's qBittorrent-compatible API (default port 6500, path /api/v2). Leave username and password
+                  empty when RDTClient authentication is None. Releases carry the Arr category; RDTClient's finish hook is set in
+                  RDTClient itself (the setup guide shows the values). Finished and cancelled downloads are removed from
+                  RDTClient with their local files, and the Space Manager never seed-purges RDTClient nodes.
+                </p>
+              )}
 
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-300">
                 <label className="flex items-center space-x-2 cursor-pointer">

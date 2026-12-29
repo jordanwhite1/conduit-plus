@@ -223,6 +223,7 @@ async fn pass(config: &AppConfig, db: &Database, first_seen: &mut HashMap<String
                 ArrApp::Sonarr => "&includeUnknownSeriesItems=true",
                 ArrApp::Radarr => "&includeUnknownMovieItems=true",
                 ArrApp::Lidarr => "&includeUnknownArtistItems=true",
+                ArrApp::Chaptarr => "&includeUnknownAuthorItems=true",
             };
             // An app that can't be reached says nothing about its problems: leave them as they are.
             let queue = match get(&base, &i.node.api_key, &format!("/queue?pageSize=1000{extra}")).await {

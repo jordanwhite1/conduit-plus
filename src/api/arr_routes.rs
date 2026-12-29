@@ -134,6 +134,21 @@ pub struct LidarrLiveStats {
     pub disk_total_bytes: Option<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ChaptarrLiveStats {
+    pub version: Option<String>,
+    pub author_count: usize,
+    pub monitored_author_count: usize,
+    pub book_count: usize,
+    pub book_file_count: usize,
+    pub missing_books_count: usize,
+    pub queue_count: usize,
+    pub size_on_disk_bytes: i64,
+    pub health_issues: Vec<String>,
+    pub disk_free_bytes: Option<i64>,
+    pub disk_total_bytes: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ArrStatsResponse {
     pub total_grabs: usize,
@@ -143,15 +158,19 @@ pub struct ArrStatsResponse {
     pub sonarr_series_count: usize,
     pub radarr_movie_count: usize,
     pub lidarr_artist_count: usize,
+    pub chaptarr_book_count: usize,
     pub sonarr_master_online: bool,
     pub radarr_master_online: bool,
     pub lidarr_master_online: bool,
+    pub chaptarr_master_online: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sonarr_live: Option<SonarrLiveStats>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radarr_live: Option<RadarrLiveStats>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lidarr_live: Option<LidarrLiveStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chaptarr_live: Option<ChaptarrLiveStats>,
     /// Populated when the live-stats fetch for an enabled+configured app failed — this is what
     /// engines::health_monitor reads to detect down/recovered state, instead of independently
     /// re-polling the same system/status endpoint on its own timer.
@@ -161,6 +180,8 @@ pub struct ArrStatsResponse {
     pub radarr_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lidarr_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chaptarr_error: Option<String>,
 }
 
 fn parse_music_release_title(title: &str) -> (String, String, Option<i64>, Option<String>) {
@@ -708,6 +729,8 @@ async fn handle_arr_media_added(
         movie_id,
         artist_id: None,
         album_id: None,
+        author_id: None,
+        book_id: None,
         zone_id: zone_id.map(|s| s.to_string()),
         season_number: None,
         episode_numbers: None,
@@ -817,7 +840,7 @@ async fn handle_arr_media_deleted(
 
     // A delete applies to the whole media item, which may have several concurrent grabs
     // (e.g. a 1080p and a 4K torrent) — mark every one of them, not just the newest.
-    let existing_grabs = state.db.find_arr_grabs_for_media(zone_id, movie_id, series_id, None, None, Some(title)).unwrap_or_default();
+    let existing_grabs = state.db.find_arr_grabs_for_media(zone_id, movie_id, series_id, None, None, None, None, Some(title)).unwrap_or_default();
     let now = Utc::now();
     let event_type_name = if is_movie { "MovieDelete" } else { "SeriesDelete" };
 
@@ -840,6 +863,8 @@ async fn handle_arr_media_deleted(
             movie_id,
             artist_id: None,
             album_id: None,
+            author_id: None,
+            book_id: None,
             zone_id: zone_id.map(|s| s.to_string()),
             season_number: None,
             episode_numbers: None,
@@ -880,12 +905,12 @@ async fn handle_arr_rename(
     zone_id: Option<&str>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let instance_name = payload.get("instanceName").and_then(|v| v.as_str()).unwrap_or(app_name);
-    let media_obj = payload.get("movie").or_else(|| payload.get("series"));
+    let media_obj = payload.get("movie").or_else(|| payload.get("series")).or_else(|| payload.get("book")).or_else(|| payload.get("author"));
 
-    let title = media_obj.and_then(|m| m.get("title")).and_then(|t| t.as_str()).unwrap_or("Media");
+    let title = media_obj.and_then(|m| m.get("title").or_else(|| m.get("name"))).and_then(|t| t.as_str()).unwrap_or("Media");
     let year = media_obj.and_then(|m| m.get("year")).and_then(|y| y.as_i64());
 
-    let count = payload.get("renamedMovieFiles").or_else(|| payload.get("renamedEpisodeFiles"))
+    let count = payload.get("renamedMovieFiles").or_else(|| payload.get("renamedEpisodeFiles")).or_else(|| payload.get("renamedBookFiles"))
         .and_then(|v| v.as_array())
         .map(|a| a.len())
         .unwrap_or(1);
@@ -985,6 +1010,8 @@ async fn handle_lidarr_artist_added(
         movie_id: None,
         artist_id,
         album_id: None,
+        author_id: None,
+        book_id: None,
         zone_id: zone_id.map(|s| s.to_string()),
         season_number: None,
         episode_numbers: None,
@@ -1078,7 +1105,7 @@ async fn handle_lidarr_deleted(
     // Prefer the album id for an album delete (so the artist's other albums are untouched);
     // an artist delete matches by artist id. Either way, mark every matching grab row.
     let (match_artist_id, match_album_id) = if album_id.is_some() { (None, album_id) } else { (artist_id, None) };
-    let existing_grabs = state.db.find_arr_grabs_for_media(zone_id, None, None, match_artist_id, match_album_id, Some(&title)).unwrap_or_default();
+    let existing_grabs = state.db.find_arr_grabs_for_media(zone_id, None, None, match_artist_id, match_album_id, None, None, Some(&title)).unwrap_or_default();
     let now = Utc::now();
 
     if !existing_grabs.is_empty() {
@@ -1100,6 +1127,8 @@ async fn handle_lidarr_deleted(
             movie_id: None,
             artist_id,
             album_id,
+            author_id: None,
+            book_id: None,
             zone_id: zone_id.map(|s| s.to_string()),
             season_number: None,
             episode_numbers: None,
@@ -1275,7 +1304,7 @@ async fn schedule_plex_update(state: &AppState, app: crate::config::ArrApp, even
     let (events, item_key, path_key, section_type): (&[&str], &str, &str, &str) = match app {
         ArrApp::Sonarr => (&["Download", "Rename", "EpisodeFileDelete", "SeriesDelete"], "series", "path", "show"),
         ArrApp::Radarr => (&["Download", "Rename", "MovieFileDelete", "MovieDelete"], "movie", "folderPath", "movie"),
-        ArrApp::Lidarr => return,
+        ArrApp::Lidarr | ArrApp::Chaptarr => return,
     };
     if !events.iter().any(|e| e.eq_ignore_ascii_case(event_type)) {
         return;
@@ -1573,6 +1602,8 @@ pub async fn process_sonarr_inbound_direct(
         movie_id: None,
         artist_id: None,
         album_id: None,
+        author_id: None,
+        book_id: None,
         zone_id: zone_id.clone(),
         season_number,
         episode_numbers: if episode_numbers.is_empty() { None } else { Some(serde_json::to_string(&episode_numbers).unwrap_or_default()) },
@@ -1959,6 +1990,8 @@ pub async fn process_radarr_inbound_direct(
         movie_id,
         artist_id: None,
         album_id: None,
+        author_id: None,
+        book_id: None,
         zone_id: zone_id.clone(),
         season_number: None,
         episode_numbers: None,
@@ -2374,6 +2407,8 @@ pub async fn process_lidarr_inbound_direct(
         movie_id: None,
         artist_id,
         album_id,
+        author_id: None,
+        book_id: None,
         zone_id: zone_id.clone(),
         season_number: None,
         episode_numbers: None,
@@ -2481,6 +2516,508 @@ pub async fn process_lidarr_inbound_direct(
     Ok(Json(json!({"status": "ok", "event": event_type, "id": grab_id})))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/chaptarr/inbound",
+    tag = "Arr Tracking",
+    summary = "Chaptarr webhook receiver",
+    description = "Ingests Chaptarr event webhooks (Grab, Download, Rename, Retag, AuthorAdded, BookAdded, AuthorDelete, BookDelete, BookFileDelete, Health, ApplicationUpdate). Chaptarr is a Readarr fork and speaks the Readarr webhook shape. Configure `chaptarr.webhook_secret` and check for an `X-Chaptarr-Secret`/`X-Webhook-Secret` header if set — or, for a zone-specific instance, point Chaptarr at this URL with `?zone=<id>` (see `zones`) and configure that zone's own `webhook_secret` instead.",
+    params(InboundZoneParams),
+    request_body = serde_json::Value,
+    responses(
+        (status = 200, description = "Webhook processed successfully"),
+        (status = 401, description = "Invalid or missing webhook secret (only enforced if chaptarr.webhook_secret is configured)")
+    )
+)]
+pub async fn chaptarr_inbound(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(zone_q): Query<InboundZoneParams>,
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let config = state.config.get().await;
+    let (expected_secret, zone_id) = inbound_secret_and_zone(&config, zone_q.zone.as_deref(), &config.chaptarr.webhook_secret)?;
+    if !verify_webhook_secret_headers(&headers, expected_secret.as_deref(), &["x-chaptarr-secret", "x-webhook-secret"]) {
+        return Err((StatusCode::UNAUTHORIZED, Json(json!({"status": "error", "message": "Invalid Chaptarr webhook secret"}))));
+    }
+    crate::api::arr_callback_routes::record_webhook(ArrApp::Chaptarr, zone_id.as_deref());
+
+    debug!("Chaptarr inbound webhook payload (zone={:?}): {:?}", zone_id, payload);
+
+    let event_type = payload.get("eventType").and_then(|v| v.as_str()).unwrap_or("Unknown");
+    if event_type.eq_ignore_ascii_case("Test") {
+        let _ = state.db.log_event("chaptarr", "info", "Chaptarr test webhook connection received & verified", None);
+        return Ok(Json(json!({"status": "ok", "message": "Chaptarr test connection verified"})));
+    }
+
+    // Book servers (Audiobookshelf, Kavita) rescan after an import, rename or delete.
+    crate::engines::book_servers::on_chaptarr_event(&state, event_type, &payload, zone_id.as_deref()).await;
+
+    if event_type.eq_ignore_ascii_case("Health") || event_type.eq_ignore_ascii_case("HealthRestored") {
+        return handle_arr_health_event(&state, "chaptarr", &payload, zone_id.as_deref()).await;
+    }
+    if event_type.eq_ignore_ascii_case("ApplicationUpdate") {
+        return handle_arr_app_update(&state, "chaptarr", &payload, zone_id.as_deref()).await;
+    }
+    if event_type.eq_ignore_ascii_case("AuthorAdded") || event_type.eq_ignore_ascii_case("BookAdded") {
+        return handle_chaptarr_added(&state, event_type, &payload, zone_id.as_deref()).await;
+    }
+    if event_type.eq_ignore_ascii_case("AuthorDelete") || event_type.eq_ignore_ascii_case("BookDelete") || event_type.eq_ignore_ascii_case("BookFileDelete") {
+        return handle_chaptarr_deleted(&state, event_type, &payload, zone_id.as_deref()).await;
+    }
+
+    process_chaptarr_inbound_direct(state, payload, zone_id).await
+}
+
+pub async fn process_chaptarr_inbound_direct(
+    state: AppState,
+    payload: serde_json::Value,
+    zone_id: Option<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let event_type = payload.get("eventType").and_then(|v| v.as_str()).unwrap_or("Unknown");
+
+    if event_type.eq_ignore_ascii_case("Test") {
+        let _ = state.db.log_event("chaptarr", "info", "Chaptarr test webhook connection received & verified", None);
+        return Ok(Json(json!({"status": "ok", "message": "Chaptarr test connection verified"})));
+    }
+    crate::dlclient::on_arr_event(&state, event_type, &payload);
+    crate::engines::grab_watch::on_arr_event(&state.db, crate::config::ArrApp::Chaptarr, zone_id.as_deref(), event_type, &payload);
+    if event_type.eq_ignore_ascii_case("Health") || event_type.eq_ignore_ascii_case("HealthRestored") {
+        return handle_arr_health_event(&state, "chaptarr", &payload, zone_id.as_deref()).await;
+    }
+    if event_type.eq_ignore_ascii_case("ApplicationUpdate") {
+        return handle_arr_app_update(&state, "chaptarr", &payload, zone_id.as_deref()).await;
+    }
+    if event_type.eq_ignore_ascii_case("AuthorAdded") || event_type.eq_ignore_ascii_case("BookAdded") {
+        return handle_chaptarr_added(&state, event_type, &payload, zone_id.as_deref()).await;
+    }
+    if event_type.eq_ignore_ascii_case("AuthorDelete") || event_type.eq_ignore_ascii_case("BookDelete") || event_type.eq_ignore_ascii_case("BookFileDelete") {
+        return handle_chaptarr_deleted(&state, event_type, &payload, zone_id.as_deref()).await;
+    }
+    if event_type.eq_ignore_ascii_case("Rename") {
+        return handle_arr_rename(&state, "chaptarr", &payload, zone_id.as_deref()).await;
+    }
+
+    let author = payload.get("author");
+    let author_name = author
+        .and_then(|a| a.get("name").or_else(|| a.get("authorName")))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Unknown Author");
+    let author_id = author.and_then(|a| a.get("id")).and_then(|v| v.as_i64());
+    let author_overview = author.and_then(|a| a.get("overview")).and_then(|o| o.as_str()).map(|s| s.to_string());
+
+    let books = payload.get("books").and_then(|b| b.as_array());
+    let first_book = books.and_then(|arr| arr.first()).or_else(|| payload.get("book"));
+    let book_id = first_book.and_then(|b| b.get("id")).and_then(|v| v.as_i64());
+    let book_title = first_book
+        .and_then(|b| b.get("title"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Unknown Book");
+    let book_year = first_book
+        .and_then(|b| b.get("releaseDate"))
+        .and_then(|d| d.as_str())
+        .and_then(|s| s.chars().take(4).collect::<String>().parse::<i64>().ok())
+        .or_else(|| payload.get("year").and_then(|y| y.as_i64()));
+    let poster_url = first_book.and_then(|b| extract_poster_url(Some(b))).or_else(|| author.and_then(|a| extract_poster_url(Some(a))));
+    let genres_vec: Vec<String> = first_book.and_then(|b| b.get("genres")).and_then(|g| g.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    let genres = (!genres_vec.is_empty()).then(|| genres_vec.join(", "));
+
+    let book_files = payload.get("bookFiles").and_then(|v| v.as_array());
+    let first_book_file = book_files.and_then(|arr| arr.first()).or_else(|| payload.get("bookFile"));
+
+    let release = payload.get("release");
+    let release_title = release
+        .and_then(|r| r.get("releaseTitle"))
+        .and_then(|v| v.as_str())
+        .or_else(|| first_book_file.and_then(|f| f.get("sceneName")).and_then(|v| v.as_str()))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(if book_title != "Unknown Book" { book_title } else { author_name });
+
+    let raw_indexer = release.and_then(|r| r.get("indexer")).and_then(|v| v.as_str());
+    let download_client = payload.get("downloadClient").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let download_id = payload.get("downloadId").and_then(|v| v.as_str()).map(|s| s.to_string());
+
+    let raw_quality = release.and_then(|r| r.get("quality"))
+        .and_then(|q| if q.is_string() { q.as_str() } else { q.get("name").and_then(|n| n.as_str()) })
+        .or_else(|| first_book_file.and_then(|f| f.get("quality")).and_then(|q| if q.is_string() { q.as_str() } else { q.get("name").and_then(|n| n.as_str()).or_else(|| q.pointer("/quality/name").and_then(|n| n.as_str())) }));
+
+    let raw_size_bytes = release.and_then(|r| r.get("size")).and_then(|s| s.as_i64())
+        .or_else(|| {
+            book_files.map(|arr| arr.iter().filter_map(|f| f.get("size").and_then(|s| s.as_i64())).sum::<i64>()).filter(|&sum| sum > 0)
+        })
+        .or_else(|| first_book_file.and_then(|f| f.get("size")).and_then(|s| s.as_i64()));
+
+    let status = match event_type {
+        "Grab" => "fetched",
+        "Download" => "imported",
+        _ => "tracked",
+    };
+
+    let media_title = if author_name != "Unknown Author" && book_title != "Unknown Book" {
+        format!("{} - {}", author_name, book_title)
+    } else if book_title != "Unknown Book" {
+        book_title.to_string()
+    } else if author_name != "Unknown Author" {
+        author_name.to_string()
+    } else {
+        release_title.to_string()
+    };
+    let final_quality = if let Some(q) = raw_quality {
+        infer_quality_from_release(release_title, Some(q))
+    } else {
+        infer_quality_from_release(release_title, None)
+    };
+
+    let book_source_path = first_book_file
+        .and_then(|f| f.get("path"))
+        .or_else(|| first_book_file.and_then(|f| f.get("sourcePath")))
+        .and_then(|v| v.as_str());
+    let book_source_stem = book_source_path.and_then(|p| {
+        let p_clean = p.trim();
+        if p_clean.is_empty() { return None; }
+        let filename = std::path::Path::new(p_clean).file_name().and_then(|n| n.to_str()).unwrap_or(p_clean);
+        let mut stem = filename;
+        for ext in &[".epub", ".mobi", ".azw3", ".pdf", ".m4b", ".mp3", ".flac", ".azw", ".cbz", ".cbr"] {
+            if stem.to_ascii_lowercase().ends_with(ext) {
+                stem = &stem[..stem.len() - ext.len()];
+            }
+        }
+        if !stem.is_empty() { Some(stem.to_string()) } else { None }
+    });
+
+    let existing_grab = state.db.find_arr_grab_by_hash_or_name(download_id.as_deref().unwrap_or(""), release_title).ok().flatten()
+        .or_else(|| {
+            if let Some(ref stem) = book_source_stem {
+                state.db.find_arr_grab_by_hash_or_name("", stem).ok().flatten()
+            } else if let Some(src) = book_source_path {
+                state.db.find_arr_grab_by_hash_or_name("", src).ok().flatten()
+            } else {
+                None
+            }
+        })
+        .or_else(|| state.db.find_arr_grab_by_ids_or_title(ZoneScope::Only(zone_id.as_deref()), GrabKind::Books, None, None, None, None, None, Some(&media_title)).ok().flatten())
+        .filter(|g| !is_concurrent_distinct_grab(g, download_id.as_deref()));
+
+    let grab_id = existing_grab.as_ref().map(|g| g.id.clone())
+        .or(download_id.clone())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let now = Utc::now();
+    let existing_post_id = existing_grab.as_ref().and_then(|g| g.mattermost_post_id.clone());
+
+    let final_release_title = if release_title != book_title && release_title != author_name && !release_title.is_empty() {
+        release_title.to_string()
+    } else if let Some(ref existing) = existing_grab {
+        existing.release_title.clone()
+    } else {
+        release_title.to_string()
+    };
+    let final_scene_name = if let Some(ref existing) = existing_grab {
+        if !existing.scene_name.is_empty() && existing.scene_name != book_title && existing.scene_name != author_name {
+            existing.scene_name.clone()
+        } else {
+            final_release_title.clone()
+        }
+    } else {
+        final_release_title.clone()
+    };
+    let final_download_id = download_id.or_else(|| existing_grab.as_ref().and_then(|g| g.download_id.clone()));
+    let final_indexer = infer_indexer_source(raw_indexer, existing_grab.as_ref().and_then(|g| g.indexer.as_deref()), &final_release_title, &state.config.get().await.queue_routing);
+    let final_size_bytes = raw_size_bytes.or_else(|| existing_grab.as_ref().and_then(|g| g.size_bytes));
+    let created_time = existing_grab.as_ref().map(|g| g.created_at).unwrap_or(now);
+    let final_download_client = existing_grab.as_ref()
+        .and_then(|g| g.download_client.clone())
+        .filter(|dc| !dc.eq_ignore_ascii_case("Transmission") && !dc.is_empty())
+        .or(download_client)
+        .unwrap_or_else(|| "Transmission".to_string());
+
+    let mut record = ArrGrabRecord {
+        id: grab_id.clone(),
+        scene_name: final_scene_name,
+        release_title: final_release_title.clone(),
+        event_type: event_type.to_string(),
+        item_type: "books".to_string(),
+        series_id: None,
+        movie_id: None,
+        artist_id: None,
+        album_id: None,
+        author_id,
+        book_id,
+        zone_id: zone_id.clone(),
+        season_number: None,
+        episode_numbers: None,
+        episode_ids: None,
+        indexer: Some(final_indexer.clone()),
+        download_client: Some(final_download_client.clone()),
+        download_id: final_download_id,
+        status: status.to_string(),
+        re_searched: false,
+        re_search_count: 0,
+        title: Some(media_title.clone()),
+        year: book_year,
+        overview: author_overview.clone(),
+        poster_url: poster_url.clone(),
+        genres: genres.clone(),
+        quality: Some(final_quality.clone()),
+        size_bytes: final_size_bytes,
+        imdb_id: None,
+        tmdb_id: None,
+        tvdb_id: None,
+        runtime_mins: None,
+        rating: None,
+        mattermost_post_id: existing_post_id.clone(),
+        payload_json: payload.to_string(),
+        created_at: created_time,
+        updated_at: now,
+    };
+
+    let _ = state.db.save_arr_grab(&record);
+
+    let raw_payload_str = serde_json::to_string(&payload).unwrap_or_default();
+    let _ = state.db.log_event(
+        "chaptarr",
+        "info",
+        &format!("Chaptarr Webhook: {} for '{}' (ID: {})", event_type, media_title, grab_id),
+        Some(&raw_payload_str),
+    );
+
+    let (action_label, color_hex) = match event_type {
+        "Grab" => ("Conduit Grabbed", "#E2B340"),
+        "Download" => ("Conduit Retrieved & Stored", "#10B981"),
+        "Rename" => ("Conduit Renamed Book", "#3B82F6"),
+        _ => ("Conduit Book Activity", "#6B7280"),
+    };
+
+    let year_suffix = book_year.map(|y| format!(" ({})", y)).unwrap_or_default();
+    let notif_title = format!("{} • {}{}", action_label, media_title, year_suffix);
+    let notif_overview = author_overview.as_deref().unwrap_or(release_title);
+
+    let mut fields: Vec<(&str, &str, bool)> = Vec::new();
+    fields.push(("Quality", &final_quality, true));
+    fields.push(("Indexer", &final_indexer, true));
+    let size_fmt = final_size_bytes.map(format_bytes_str).unwrap_or_else(|| "N/A".to_string());
+    fields.push(("Size", &size_fmt, true));
+    if author_name != "Unknown Author" {
+        fields.push(("Author", author_name, true));
+    }
+    if book_title != "Unknown Book" && book_title != author_name {
+        fields.push(("Book", book_title, true));
+    }
+    if let Some(ref g) = genres {
+        fields.push(("Genres", g, true));
+    }
+    fields.push(("Fetcher Node", &final_download_client, true));
+
+    let is_actionable_event = matches!(event_type, "Grab" | "Download" | "Rename");
+    if is_actionable_event && (book_title != "Unknown Book" || author_name != "Unknown Author") {
+        let post_id_opt = NotificationManager::dispatch_rich_or_update(
+            &state.config.get().await.notifications,
+            &format!("chaptarr.{}", event_type.to_lowercase()),
+            zone_id.as_deref(),
+            existing_post_id.as_deref(),
+            None,
+            &notif_title,
+            notif_overview,
+            poster_url.as_deref(),
+            fields,
+            Some(color_hex),
+        ).await;
+        if let Some(pid) = post_id_opt {
+            record.mattermost_post_id = Some(pid);
+            let _ = state.db.save_arr_grab(&record);
+        }
+    }
+
+    Ok(Json(json!({"status": "ok", "event": event_type, "id": grab_id})))
+}
+
+async fn handle_chaptarr_added(
+    state: &AppState,
+    event_type: &str,
+    payload: &serde_json::Value,
+    zone_id: Option<&str>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let instance_name = payload.get("instanceName").and_then(|v| v.as_str()).unwrap_or("chaptarr");
+    let author = payload.get("author");
+    let is_book = event_type.eq_ignore_ascii_case("BookAdded");
+    let book = payload.get("book").or_else(|| payload.get("books").and_then(|b| b.as_array()).and_then(|a| a.first()));
+    let author_name = author.and_then(|a| a.get("name").or_else(|| a.get("authorName"))).and_then(|v| v.as_str()).unwrap_or("Unknown Author");
+    let book_title = book.and_then(|b| b.get("title")).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+    let title = if is_book {
+        book_title.map(|t| format!("{} - {}", author_name, t)).unwrap_or_else(|| author_name.to_string())
+    } else {
+        author_name.to_string()
+    };
+    let poster_url = book.and_then(|b| extract_poster_url(Some(b))).or_else(|| author.and_then(|a| extract_poster_url(Some(a))));
+    let author_id = author.and_then(|a| a.get("id")).and_then(|v| v.as_i64());
+    let book_id = book.and_then(|b| b.get("id")).and_then(|v| v.as_i64());
+
+    let _ = state.db.log_event("chaptarr", "info", &format!("{} added to {}: '{}'", if is_book { "Book" } else { "Author" }, instance_name, title), Some(&payload.to_string()));
+
+    let fields: Vec<(&str, &str, bool)> = vec![("Type", if is_book { "Book" } else { "Author" }, true)];
+    let notif_title = format!("🐕 Conduit Tracking • {}", title);
+    let existing_grab = state.db.find_arr_grab_by_ids_or_title(ZoneScope::Only(zone_id), GrabKind::Books, None, None, None, None, None, Some(&title)).ok().flatten();
+    let existing_post_id = existing_grab.as_ref().and_then(|g| g.mattermost_post_id.clone());
+    let post_id_opt = NotificationManager::dispatch_rich_or_update(
+        &state.config.get().await.notifications,
+        "chaptarr.added",
+        zone_id,
+        existing_post_id.as_deref(),
+        None,
+        &notif_title,
+        "Added to library. Conduit will monitor indexers for available releases.",
+        poster_url.as_deref(),
+        fields,
+        Some("#8B5CF6"),
+    ).await;
+    let final_post_id = post_id_opt.or(existing_post_id);
+    let existing_is_real_grab = existing_grab.as_ref().and_then(|g| g.download_id.as_deref()).is_some_and(|d| !d.trim().is_empty());
+    if !existing_is_real_grab {
+        let grab_id = existing_grab.as_ref().map(|g| g.id.clone()).unwrap_or_else(|| format!("track_chaptarr_{}", uuid::Uuid::new_v4()));
+        let now = Utc::now();
+        let record = ArrGrabRecord {
+            id: grab_id,
+            scene_name: title.clone(),
+            release_title: title.clone(),
+            event_type: event_type.to_string(),
+            item_type: "books".to_string(),
+            series_id: None,
+            movie_id: None,
+            artist_id: None,
+            album_id: None,
+            author_id,
+            book_id,
+            zone_id: zone_id.map(|s| s.to_string()),
+            season_number: None,
+            episode_numbers: None,
+            episode_ids: None,
+            indexer: None,
+            download_client: None,
+            download_id: None,
+            status: existing_grab.as_ref().map(|g| g.status.clone()).unwrap_or_else(|| "wanted".to_string()),
+            re_searched: false,
+            re_search_count: 0,
+            title: Some(title.clone()),
+            year: None,
+            overview: None,
+            poster_url,
+            genres: None,
+            quality: None,
+            size_bytes: None,
+            imdb_id: None,
+            tmdb_id: None,
+            tvdb_id: None,
+            runtime_mins: None,
+            rating: None,
+            mattermost_post_id: final_post_id,
+            payload_json: payload.to_string(),
+            created_at: existing_grab.as_ref().map(|g| g.created_at).unwrap_or(now),
+            updated_at: now,
+        };
+        let _ = state.db.save_arr_grab(&record);
+    }
+    Ok(Json(json!({"status": "ok", "event": event_type, "title": title})))
+}
+
+async fn handle_chaptarr_deleted(
+    state: &AppState,
+    event_type: &str,
+    payload: &serde_json::Value,
+    zone_id: Option<&str>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let instance_name = payload.get("instanceName").and_then(|v| v.as_str()).unwrap_or("chaptarr");
+    let author = payload.get("author");
+    let book = payload.get("book");
+    let author_name = author.and_then(|a| a.get("name").or_else(|| a.get("authorName"))).and_then(|v| v.as_str()).unwrap_or("Unknown Author");
+    let book_title = book.and_then(|b| b.get("title")).and_then(|v| v.as_str());
+    let title = book_title.map(|b| format!("{} - {}", author_name, b)).unwrap_or_else(|| author_name.to_string());
+    let deleted_files = payload.get("deletedFiles").is_some_and(|v| v.is_array() && !v.as_array().is_some_and(|a| a.is_empty()) || v.as_bool() == Some(true));
+    let author_id = author.and_then(|a| a.get("id")).and_then(|v| v.as_i64());
+    let book_id = book.and_then(|b| b.get("id")).and_then(|v| v.as_i64());
+
+    let _ = state.db.log_event("chaptarr", "info", &format!("{} removed from {}: '{}' (Files deleted: {})", event_type, instance_name, title, deleted_files), Some(&payload.to_string()));
+
+    let notif_title = format!("🗑️ Conduit Removed • {}", title);
+    let overview = if deleted_files {
+        format!("Removed from {} and deleted files from disk.", instance_name)
+    } else {
+        format!("Removed from {} (files kept on disk).", instance_name)
+    };
+    let type_str = match event_type.to_ascii_lowercase().as_str() {
+        "authordelete" => "Author",
+        "bookfiledelete" => "Book file",
+        _ => "Book",
+    };
+    let fields: Vec<(&str, &str, bool)> = vec![("Type", type_str, true), ("Files Deleted", if deleted_files { "Yes" } else { "No" }, true)];
+    let _ = NotificationManager::dispatch_rich(
+        &state.config.get().await.notifications,
+        "chaptarr.deleted",
+        zone_id,
+        &notif_title,
+        &overview,
+        None,
+        fields,
+        Some("#EF4444"),
+    ).await;
+
+    let (match_author, match_book) = if event_type.eq_ignore_ascii_case("AuthorDelete") { (author_id, None) } else { (None, book_id.or(author_id)) };
+    let existing_grabs = state.db.find_arr_grabs_for_media(zone_id, None, None, None, None, match_author, match_book, Some(&title)).unwrap_or_default();
+    let now = Utc::now();
+    if !existing_grabs.is_empty() {
+        for mut existing in existing_grabs {
+            existing.status = "deleted".to_string();
+            existing.event_type = event_type.to_string();
+            existing.updated_at = now;
+            let _ = state.db.save_arr_grab(&existing);
+        }
+    } else {
+        let record = ArrGrabRecord {
+            id: format!("del_chaptarr_{}", uuid::Uuid::new_v4()),
+            scene_name: title.clone(),
+            release_title: title.clone(),
+            event_type: event_type.to_string(),
+            item_type: "books".to_string(),
+            series_id: None,
+            movie_id: None,
+            artist_id: None,
+            album_id: None,
+            author_id,
+            book_id,
+            zone_id: zone_id.map(|s| s.to_string()),
+            season_number: None,
+            episode_numbers: None,
+            episode_ids: None,
+            indexer: None,
+            download_client: None,
+            download_id: None,
+            status: "deleted".to_string(),
+            re_searched: false,
+            re_search_count: 0,
+            title: Some(title.clone()),
+            year: None,
+            overview: None,
+            poster_url: book.and_then(|b| extract_poster_url(Some(b))).or_else(|| author.and_then(|a| extract_poster_url(Some(a)))),
+            genres: None,
+            quality: None,
+            size_bytes: None,
+            imdb_id: None,
+            tmdb_id: None,
+            tvdb_id: None,
+            runtime_mins: None,
+            rating: None,
+            mattermost_post_id: None,
+            payload_json: payload.to_string(),
+            created_at: now,
+            updated_at: now,
+        };
+        let _ = state.db.save_arr_grab(&record);
+    }
+    Ok(Json(json!({"status": "ok", "event": event_type, "title": title})))
+}
+
 fn format_bytes_str(bytes: i64) -> String {
     if bytes <= 0 {
         return "0 B".to_string();
@@ -2553,7 +3090,11 @@ pub async fn test_arr_connection(
     }
     let data: serde_json::Value = res.json().await.unwrap_or_default();
     if let Some(name) = data["appName"].as_str().filter(|n| !n.eq_ignore_ascii_case(app.label())) {
-        return failed(format!("That address is {name}, not {}", app.label()));
+        // Chaptarr is a Readarr fork and some builds still report the old app name.
+        let fork_ok = app == ArrApp::Chaptarr && name.eq_ignore_ascii_case("Readarr");
+        if !fork_ok {
+            return failed(format!("That address is {name}, not {}", app.label()));
+        }
     }
 
     let names = |list: anyhow::Result<Vec<serde_json::Value>>, key: &str| -> Vec<String> {
@@ -2648,6 +3189,8 @@ struct LibraryEntryStats {
     episode_file_count: Option<i64>,
     album_count: Option<i64>,
     track_file_count: Option<i64>,
+    book_count: Option<i64>,
+    book_file_count: Option<i64>,
     size_on_disk: Option<i64>,
 }
 
@@ -2673,8 +3216,8 @@ impl LibraryCounts {
             c.with_file += usize::from(e.has_file.unwrap_or(false));
             let st = e.statistics.as_ref();
             let n = |v: Option<i64>| usize::try_from(v.unwrap_or(0)).unwrap_or(0);
-            c.children += st.map_or(0, |s| n(s.total_episode_count) + n(s.album_count));
-            c.child_files += st.map_or(0, |s| n(s.episode_file_count) + n(s.track_file_count));
+            c.children += st.map_or(0, |s| n(s.total_episode_count) + n(s.album_count) + n(s.book_count));
+            c.child_files += st.map_or(0, |s| n(s.episode_file_count) + n(s.track_file_count) + n(s.book_file_count));
             // Radarr puts sizeOnDisk on the movie, Sonarr/Lidarr in its statistics.
             c.size_on_disk += e.size_on_disk.or(st.and_then(|s| s.size_on_disk)).unwrap_or(0);
         }
@@ -3042,6 +3585,101 @@ async fn fetch_lidarr_live_stats(primary: &crate::config::ArrNodeConfig) -> Resu
     })
 }
 
+async fn fetch_chaptarr_live_stats(primary: &crate::config::ArrNodeConfig) -> Result<ChaptarrLiveStats, String> {
+    let client = crate::net::pooled(std::time::Duration::from_secs(15));
+    let base = primary.base_url.trim_end_matches('/');
+    let api = crate::engines::arr_sync::api_base(crate::config::ArrApp::Chaptarr, primary);
+
+    let status_res = client.get(format!("{api}/system/status"))
+        .header("X-Api-Key", &primary.api_key)
+        .send().await.map_err(|e| describe_request_error(&e))?;
+    if !status_res.status().is_success() {
+        return Err(match status_res.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => format!("{base} rejected the API key (HTTP {})", status_res.status()),
+            s => format!("{base} answered HTTP {s}"),
+        });
+    }
+    let status_json = status_res.json::<serde_json::Value>().await.ok();
+    let version = status_json.and_then(|v| v.get("version").and_then(|s| s.as_str()).map(|s| s.to_string()));
+
+    let author_res_fut = library_counts(&client, format!("{api}/author"), &primary.api_key);
+    let queue_res_fut = async {
+        match client.get(format!("{api}/queue"))
+            .header("X-Api-Key", &primary.api_key)
+            .query(&[("pageSize", "1")])
+            .send().await
+        {
+            Ok(r) => r.json::<serde_json::Value>().await.ok(),
+            Err(_) => None,
+        }
+    };
+    let wanted_res_fut = async {
+        match client.get(format!("{api}/wanted/missing"))
+            .header("X-Api-Key", &primary.api_key)
+            .query(&[("pageSize", "1")])
+            .send().await
+        {
+            Ok(r) => r.json::<serde_json::Value>().await.ok(),
+            Err(_) => None,
+        }
+    };
+    let health_res_fut = async {
+        let v: Vec<serde_json::Value> = match client.get(format!("{api}/health"))
+            .header("X-Api-Key", &primary.api_key)
+            .send().await
+        {
+            Ok(resp) => resp.json::<Vec<serde_json::Value>>().await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        v
+    };
+    let disk_res_fut = async {
+        let v: Vec<serde_json::Value> = match client.get(format!("{api}/diskspace"))
+            .header("X-Api-Key", &primary.api_key)
+            .send().await
+        {
+            Ok(resp) => resp.json::<Vec<serde_json::Value>>().await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        v
+    };
+    let (author_res, queue_res, wanted_res, health_res, disk_res) = tokio::join!(author_res_fut, queue_res_fut, wanted_res_fut, health_res_fut, disk_res_fut);
+
+    let queue_count = queue_res.as_ref()
+        .and_then(|q| q.get("totalRecords").and_then(|r| r.as_u64()))
+        .unwrap_or(0) as usize;
+    let missing_count = wanted_res.as_ref()
+        .and_then(|w| w.get("totalRecords").and_then(|r| r.as_u64()))
+        .unwrap_or(0) as usize;
+    let health_issues: Vec<String> = health_res.into_iter().filter_map(|h| {
+        h.get("message").and_then(|m| m.as_str()).map(|s| s.to_string())
+    }).collect();
+    let mut disk_free = 0i64;
+    let mut disk_total = 0i64;
+    let mut has_disk = false;
+    for d in disk_res {
+        if let (Some(free), Some(total)) = (d.get("freeSpace").and_then(|v| v.as_i64()), d.get("totalSpace").and_then(|v| v.as_i64())) {
+            disk_free += free;
+            disk_total += total;
+            has_disk = true;
+        }
+    }
+
+    Ok(ChaptarrLiveStats {
+        version,
+        author_count: author_res.items,
+        monitored_author_count: author_res.monitored,
+        book_count: author_res.children,
+        book_file_count: author_res.child_files,
+        missing_books_count: missing_count,
+        queue_count,
+        size_on_disk_bytes: author_res.size_on_disk,
+        health_issues,
+        disk_free_bytes: if has_disk { Some(disk_free) } else { None },
+        disk_total_bytes: if has_disk { Some(disk_total) } else { None },
+    })
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct ArrStatsQueryParams {
     /// Return this zone's own Sonarr/Radarr/Lidarr stats instead of the legacy global/primary
@@ -3100,6 +3738,8 @@ pub async fn compute_arr_stats(config_mgr: &crate::config::ConfigManager, db: &c
         config.radarr.primary.as_ref(),
         config.lidarr.enabled,
         config.lidarr.primary.as_ref(),
+        config.chaptarr.enabled,
+        config.chaptarr.primary.as_ref(),
     ).await
 }
 
@@ -3116,6 +3756,8 @@ pub async fn compute_zone_arr_stats(db: &crate::db::Database, zone: &crate::conf
         zone.radarr.as_ref(),
         zone.lidarr.is_some(),
         zone.lidarr.as_ref(),
+        zone.chaptarr.is_some(),
+        zone.chaptarr.as_ref(),
     ).await
 }
 
@@ -3128,6 +3770,8 @@ async fn compute_arr_stats_for(
     radarr_node: Option<&crate::config::ArrNodeConfig>,
     lidarr_enabled: bool,
     lidarr_node: Option<&crate::config::ArrNodeConfig>,
+    chaptarr_enabled: bool,
+    chaptarr_node: Option<&crate::config::ArrNodeConfig>,
 ) -> ArrStatsResponse {
     let fetched_count = grabs.iter().filter(|g| g.status == "fetched").count();
     let imported_count = grabs.iter().filter(|g| g.status == "imported").count();
@@ -3135,12 +3779,13 @@ async fn compute_arr_stats_for(
     let sonarr_count = grabs.iter().filter(|g| g.item_type == "series").count();
     let radarr_count = grabs.iter().filter(|g| g.item_type == "movie").count();
     let lidarr_count = grabs.iter().filter(|g| g.item_type == "music").count();
+    let chaptarr_count = grabs.iter().filter(|g| g.item_type == "books").count();
 
 
     // Concurrently fetch live telemetry if enabled and configured. Errors are kept (not
     // discarded) so engines::health_monitor can detect down/recovered state from this same
     // cached result instead of re-polling system/status itself.
-    let (sonarr_result, radarr_result, lidarr_result) = tokio::join!(
+    let (sonarr_result, radarr_result, lidarr_result, chaptarr_result) = tokio::join!(
         async {
             if sonarr_enabled {
                 if let Some(node) = sonarr_node {
@@ -3164,6 +3809,14 @@ async fn compute_arr_stats_for(
                 }
             }
             None
+        },
+        async {
+            if chaptarr_enabled {
+                if let Some(node) = chaptarr_node {
+                    return Some(fetch_chaptarr_live_stats(node).await);
+                }
+            }
+            None
         }
     );
 
@@ -3182,11 +3835,17 @@ async fn compute_arr_stats_for(
         Some(Err(e)) => (None, Some(e)),
         None => (None, None),
     };
+    let (chaptarr_live, chaptarr_error) = match chaptarr_result {
+        Some(Ok(stats)) => (Some(stats), None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, None),
+    };
 
     // Online means it answered just now, not merely that it's configured.
     let sonarr_primary_online = sonarr_live.is_some();
     let radarr_primary_online = radarr_live.is_some();
     let lidarr_primary_online = lidarr_live.is_some();
+    let chaptarr_primary_online = chaptarr_live.is_some();
 
     ArrStatsResponse {
         total_grabs: grabs.len(),
@@ -3196,15 +3855,19 @@ async fn compute_arr_stats_for(
         sonarr_series_count: sonarr_count,
         radarr_movie_count: radarr_count,
         lidarr_artist_count: lidarr_count,
+        chaptarr_book_count: chaptarr_count,
         sonarr_master_online: sonarr_primary_online,
         radarr_master_online: radarr_primary_online,
         lidarr_master_online: lidarr_primary_online,
+        chaptarr_master_online: chaptarr_primary_online,
         sonarr_live,
         radarr_live,
         lidarr_live,
+        chaptarr_live,
         sonarr_error,
         radarr_error,
         lidarr_error,
+        chaptarr_error,
     }
 }
 
@@ -3454,6 +4117,31 @@ pub async fn re_search_pipeline_item(
                 }
             }
         }
+    } else if grab.item_type == "books" {
+        if let Some(primary) = config.arr_for_zone(ArrApp::Chaptarr, grab.zone_id.as_deref()) {
+            let cmd_body = if let Some(book_id) = grab.book_id {
+                Some(json!({ "name": "BookSearch", "bookIds": [book_id] }))
+            } else {
+                grab.author_id.map(|author_id| json!({ "name": "AuthorSearch", "authorId": author_id }))
+            };
+            match cmd_body {
+                Some(cmd_body) => {
+                    let cmd_url = format!("{}/api/v1/command", primary.base_url.trim_end_matches('/'));
+                    match client.post(&cmd_url).header("X-Api-Key", &primary.api_key).json(&cmd_body).send().await {
+                        Ok(res) if res.status().is_success() => {
+                            executed = true;
+                            let cmd_name = cmd_body.get("name").and_then(|n| n.as_str()).unwrap_or("Search");
+                            details = format!("Dispatched {} to Chaptarr ({})", cmd_name, primary.name);
+                        }
+                        Ok(res) => details = format!("Chaptarr returned HTTP {}", res.status()),
+                        Err(e) => details = format!("Failed to contact Chaptarr: {}", e),
+                    }
+                }
+                None => {
+                    details = "No author/book ID recorded for this grab yet — re-search isn't possible until a fresh Chaptarr webhook carries one".to_string();
+                }
+            }
+        }
     }
 
     if executed {
@@ -3493,7 +4181,7 @@ pub async fn purge_pipeline(
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     // An app name we don't know used to fall through to "delete everything".
     if let Some(app) = params.app.as_deref() {
-        if !["", "all", "radarr", "movie", "sonarr", "series", "tv", "lidarr", "music"].contains(&app) {
+        if !["", "all", "radarr", "movie", "sonarr", "series", "tv", "lidarr", "music", "chaptarr", "books", "book"].contains(&app) {
             return Err(StatusCode::BAD_REQUEST);
         }
     }
@@ -3562,6 +4250,12 @@ pub struct SearchReleasesQuery {
     pub episode_id: Option<i64>,
     pub season_number: Option<i64>,
     pub album_id: Option<i64>,
+    /// Chaptarr book ID.
+    pub book_id: Option<i64>,
+    /// Chaptarr author ID, when the book ID isn't known.
+    pub author_id: Option<i64>,
+    /// Chaptarr media scope (`audiobook` or `ebook`).
+    pub media_type: Option<String>,
     /// Used to find the series in Sonarr when `series_id` isn't known (e.g. Ombi requests).
     pub tvdb_id: Option<i64>,
     /// Used to find the movie in Radarr when `movie_id` isn't known.
@@ -3686,6 +4380,23 @@ pub async fn search_releases(
             let aid = params.album_id.ok_or_else(|| fail(StatusCode::BAD_REQUEST, "This item has no Lidarr album ID to search with".into()))?;
             (format!("{}/api/v{}/release", node.base_url.trim_end_matches('/'), ver), node.api_key.clone(), vec![("albumId", aid.to_string())])
         }
+        "books" => {
+            let node = config.arr_for_zone(ArrApp::Chaptarr, zone)
+                .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Chaptarr is not configured for this item's zone".into()))?;
+            let base = crate::engines::arr_sync::api_base(ArrApp::Chaptarr, node);
+            let mut query_params: Vec<(&str, String)> = Vec::new();
+            if let Some(bid) = params.book_id {
+                query_params.push(("bookId", bid.to_string()));
+            } else if let Some(aid) = params.author_id {
+                query_params.push(("authorId", aid.to_string()));
+            } else {
+                return Err(fail(StatusCode::BAD_REQUEST, "This item has no Chaptarr book ID to search with".into()));
+            }
+            if let Some(mt) = params.media_type.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+                query_params.push(("mediaType", mt.to_string()));
+            }
+            (format!("{base}/release"), node.api_key.clone(), query_params)
+        }
         other => return Err(fail(StatusCode::BAD_REQUEST, format!("Release search isn't available for '{other}' items"))),
     };
 
@@ -3752,6 +4463,11 @@ pub async fn grab_release(
             let node = node.ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Lidarr is not configured"}))))?;
             let ver = if node.version == 3 { 1 } else { node.version };
             (format!("{}/api/v{}/release", node.base_url.trim_end_matches('/'), ver), node.api_key.clone())
+        }
+        "books" => {
+            let node = config.arr_for_zone(ArrApp::Chaptarr, payload.zone_id.as_deref());
+            let node = node.ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"error": "Chaptarr is not configured"}))))?;
+            (format!("{}/release", crate::engines::arr_sync::api_base(ArrApp::Chaptarr, node)), node.api_key.clone())
         }
         other => return Err((StatusCode::BAD_REQUEST, Json(json!({"error": format!("Unsupported item type '{}'", other)})))),
     };

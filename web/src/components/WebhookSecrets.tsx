@@ -5,7 +5,7 @@ import type { AppConfig } from '../types';
 /** The server sends saved secrets back as this mask; saving the mask keeps the stored value. */
 const MASK = '••••••••';
 
-type AppKey = 'sonarr' | 'radarr' | 'lidarr' | 'plex' | 'ombi' | 'overseerr' | 'jellyfin' | 'bazarr';
+type AppKey = 'sonarr' | 'radarr' | 'lidarr' | 'chaptarr' | 'plex' | 'ombi' | 'overseerr' | 'jellyfin' | 'bazarr';
 
 interface AppRow {
   key: AppKey;
@@ -18,6 +18,7 @@ const ROWS: AppRow[] = [
   { key: 'sonarr', label: 'Sonarr (global)', how: <>Header <code>X-Webhook-Secret</code>. Settings → Arr Stack → <strong>Fix it</strong> adds it for you.</> },
   { key: 'radarr', label: 'Radarr (global)', how: <>Header <code>X-Webhook-Secret</code>. Settings → Arr Stack → <strong>Fix it</strong> adds it for you.</> },
   { key: 'lidarr', label: 'Lidarr (global)', how: <>Header <code>X-Webhook-Secret</code>. Settings → Arr Stack → <strong>Fix it</strong> adds it for you (in Lidarr the Headers list only shows with <strong>Show Advanced</strong>).</> },
+  { key: 'chaptarr', label: 'Chaptarr (global)', how: <>Chaptarr's Webhook connection has no custom headers, so it can't send a secret. Leave this empty and keep Conduit on a trusted network.</> },
   { key: 'plex', label: 'Plex', how: <>Plex can't send headers: add <code>?secret=&lt;secret&gt;</code> to the webhook address in Plex.</> },
   { key: 'ombi', label: 'Ombi', how: <>Ombi → Settings → Notifications → Webhook → <strong>Application Token</strong> (sent as <code>Access-Token</code>).</> },
   { key: 'overseerr', label: 'Overseerr / Jellyseerr', how: <>Settings → Notifications → Webhook → <strong>Authorization Header</strong>: paste the secret alone.</> },

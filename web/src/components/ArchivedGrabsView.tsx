@@ -104,7 +104,7 @@ export const ArchivedGrabsView: React.FC<ArchivedGrabsViewProps> = ({ zone }) =>
           <div>
             <h1 className="text-2xl font-bold text-slate-100">Ghost Fetcher & Grab Archive</h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Historical timeline of Sonarr, Radarr, and Lidarr grabs, completed intakes, and MediaReplacer re-searches even after deletion from fetcher daemons.
+              Historical timeline of Sonarr, Radarr, Lidarr and Chaptarr grabs, completed intakes, and MediaReplacer re-searches even after deletion from fetcher daemons.
             </p>
           </div>
         </div>

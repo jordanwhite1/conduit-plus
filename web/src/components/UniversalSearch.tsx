@@ -20,7 +20,7 @@ interface UniversalSearchProps {
 
 type ResultItem =
   | { kind: 'torrent'; key: string; data: UnifiedTorrent }
-  | { kind: 'sonarr' | 'radarr'; key: string; data: ArrLookupResult }
+  | { kind: 'sonarr' | 'radarr' | 'chaptarr'; key: string; data: ArrLookupResult }
   | { kind: 'grab'; key: string; data: ArrGrabRecord; created_at: string }
   | { kind: 'scrobble'; key: string; data: PlexScrobbleRecord; created_at: string }
   | { kind: 'ombi'; key: string; data: OmbiRequestRecord; created_at: string };
@@ -29,6 +29,7 @@ const SECTION_LABEL: Record<ResultItem['kind'], string> = {
   torrent: 'Active & Seeding',
   sonarr: 'Sonarr',
   radarr: 'Radarr',
+  chaptarr: 'Chaptarr Books',
   grab: 'History',
   scrobble: 'History',
   ombi: 'History',
@@ -36,6 +37,11 @@ const SECTION_LABEL: Record<ResultItem['kind'], string> = {
 
 /** A catalog match as something to add, when it has the id that takes. */
 function addable(r: ArrLookupResult): NewTitle | null {
+  if (r.source === 'chaptarr') {
+    return r.catalog_key
+      ? { app: 'chaptarr', id: 0, catalog_key: r.catalog_key, media_type: r.media_type, title: r.title, year: r.year, overview: r.overview, poster_url: r.poster_url }
+      : null;
+  }
   const id = r.source === 'radarr' ? r.tmdb_id : r.tvdb_id;
   return id ? { app: r.source, id, title: r.title, year: r.year, overview: r.overview, poster_url: r.poster_url } : null;
 }
@@ -54,6 +60,9 @@ function buildItems(res: UniversalSearchResponse | null): ResultItem[] {
   }
   for (const r of res.radarr) {
     items.push({ kind: 'radarr', key: `radarr:${r.node_name}:${r.tmdb_id ?? r.title}`, data: r });
+  }
+  for (const b of res.chaptarr ?? []) {
+    items.push({ kind: 'chaptarr', key: `chaptarr:${b.node_name}:${b.catalog_key ?? b.title}:${b.media_type ?? ''}`, data: b });
   }
 
   // Grabs, watch history and requests are three different tables but one chronological story
@@ -116,6 +125,18 @@ function ArrRow({ r, canAdd }: { r: ArrLookupResult; canAdd: boolean }) {
           >
             {r.in_library ? 'In Library' : 'Add New'}
           </span>
+          {r.author && (
+            <>
+              <span>&middot;</span>
+              <span className="truncate">{r.author}</span>
+            </>
+          )}
+          {r.media_type && (
+            <>
+              <span>&middot;</span>
+              <span className="capitalize">{r.media_type === 'audiobook' ? 'Audiobook' : 'eBook'}</span>
+            </>
+          )}
           <span>{r.node_name}</span>
           {r.network && (
             <>
@@ -218,8 +239,18 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({ isOpen, onClos
             if (url) window.open(url, '_blank', 'noopener,noreferrer');
           }
           break;
+        case 'chaptarr': {
+          const found = isAdmin && !item.data.in_library ? addable(item.data) : null;
+          if (found) {
+            setAdding(found);
+            return;
+          }
+          const url = safeHttpUrl(item.data.open_url);
+          if (url) window.open(url, '_blank', 'noopener,noreferrer');
+          break;
+        }
         case 'grab':
-          if (item.data.item_type === 'music') onNavigate('/archive');
+          if (item.data.item_type === 'music' || item.data.item_type === 'books') onNavigate('/archive');
           else openTitle({ grab: item.data.id });
           break;
         case 'ombi':
@@ -307,7 +338,7 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({ isOpen, onClos
         item={adding}
         onClose={() => setAdding(null)}
         onAdded={() => {
-          openTitle(adding.app === 'radarr' ? { tmdb: adding.id } : { tvdb: adding.id });
+          if (adding.app !== 'chaptarr') openTitle(adding.app === 'radarr' ? { tmdb: adding.id } : { tvdb: adding.id });
           onClose();
         }}
       />
@@ -329,7 +360,7 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({ isOpen, onClos
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search fetchers, Sonarr, Radarr, and history..."
+            placeholder="Search fetchers, Sonarr, Radarr, Chaptarr, and history..."
             className="flex-1 bg-transparent text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
           />
           <button onClick={onClose} className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-300">
@@ -347,7 +378,7 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({ isOpen, onClos
         <div className="max-h-[60vh] overflow-y-auto">
           {query.trim().length === 0 && (
             <div className="px-4 py-10 text-center text-sm text-slate-500">
-              Start typing to search active &amp; seeding fetchers, Sonarr, Radarr, and history.
+              Start typing to search active &amp; seeding fetchers, Sonarr, Radarr, Chaptarr, and history.
             </div>
           )}
 
@@ -374,7 +405,7 @@ export const UniversalSearch: React.FC<UniversalSearchProps> = ({ isOpen, onClos
                   className={`cursor-pointer transition-colors ${idx === activeIndex ? 'bg-slate-800/80' : 'hover:bg-slate-800/40'}`}
                 >
                   {item.kind === 'torrent' && <TorrentRow t={item.data} />}
-                  {(item.kind === 'sonarr' || item.kind === 'radarr') && <ArrRow r={item.data} canAdd={isAdmin} />}
+                  {(item.kind === 'sonarr' || item.kind === 'radarr' || item.kind === 'chaptarr') && <ArrRow r={item.data} canAdd={isAdmin} />}
                   {item.kind === 'grab' && <GrabRow g={item.data} />}
                   {item.kind === 'scrobble' && <ScrobbleRow s={item.data} />}
                   {item.kind === 'ombi' && <OmbiRow o={item.data} />}

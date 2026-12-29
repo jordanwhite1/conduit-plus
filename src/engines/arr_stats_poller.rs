@@ -68,6 +68,7 @@ pub async fn run_arr_stats_poller_loop(config_mgr: ConfigManager, db: Database, 
                     ArrApp::Sonarr => &snapshot.sonarr_error,
                     ArrApp::Radarr => &snapshot.radarr_error,
                     ArrApp::Lidarr => &snapshot.lidarr_error,
+                    ArrApp::Chaptarr => &snapshot.chaptarr_error,
                 };
                 if let Some(err) = err {
                     errors.push(format!("{} \"{}\" ({}): {}", app.label(), instance.node.name, scope, err));

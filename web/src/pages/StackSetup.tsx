@@ -40,7 +40,7 @@ const STEPS: Step[] = [
   {
     id: 'arr',
     label: 'Arr apps',
-    title: 'Connect Sonarr, Radarr and Lidarr',
+    title: 'Connect Sonarr, Radarr, Lidarr and Chaptarr',
     tab: 'arr',
     intro: (
       <>
@@ -135,9 +135,10 @@ const webhooks = (config: AppConfig, origin: string): Hook[] => {
     sonarr: 'On Grab, On Import, On Upgrade, On Rename, On Series Add, On Series Delete, On Episode File Delete, On Health Issue and On Manual Interaction Required',
     radarr: 'On Grab, On Import, On Upgrade, On Rename, On Movie Added, On Movie Delete, On Movie File Delete, On Health Issue and On Manual Interaction Required',
     lidarr: 'On Grab, On Release Import, On Upgrade, On Rename, On Artist Add, On Health Issue',
+    chaptarr: 'On Grab, On Download, On Rename, On Author Added, On Book Added, On Book Delete, On Book File Delete, On Health Issue',
   };
   const hooks: Hook[] = [];
-  for (const app of ['sonarr', 'radarr', 'lidarr'] as const) {
+  for (const app of ['sonarr', 'radarr', 'lidarr', 'chaptarr'] as const) {
     const label = app[0].toUpperCase() + app.slice(1);
     if (config[app]?.primary?.base_url) {
       hooks.push({ app: label, url: `${origin}/api/${app}/inbound`, where: arrWhere(arrEvents[app]), secret: config[app].webhook_secret ? `X-${label}-Secret` : undefined });

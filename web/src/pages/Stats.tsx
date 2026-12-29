@@ -50,6 +50,7 @@ const CLIENT_TYPE_LABEL: Record<string, string> = {
   qbittorrent: 'qBittorrent',
   deluge: 'Deluge',
   synapse: 'Synapse',
+  rdtclient: 'RDTClient',
 };
 
 const MEDIA_TYPE_META: Record<MediaTypeBreakdown['media_type'], { label: string; icon: React.ElementType; color: string }> = {

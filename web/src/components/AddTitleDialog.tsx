@@ -14,9 +14,13 @@ const EPISODES = [
 ];
 
 export interface NewTitle {
-  app: 'radarr' | 'sonarr';
-  /** TMDB id for a movie, TVDB id for a show. */
+  app: 'radarr' | 'sonarr' | 'chaptarr';
+  /** TMDB id for a movie, TVDB id for a show. 0 for a book. */
   id: number;
+  /** Chaptarr only: the book's provider key. */
+  catalog_key?: string;
+  /** Chaptarr only: `audiobook` or `ebook`. */
+  media_type?: string;
   title: string;
   year?: number | null;
   overview?: string | null;
@@ -28,22 +32,25 @@ export const AddTitleDialog: React.FC<{ item: NewTitle; zone?: string | null; on
   const [targets, setTargets] = useState<AddTarget[] | null>(null);
   const [chosen, setChosen] = useState(-1);
   const [profile, setProfile] = useState<number | null>(null);
+  const [metadataProfile, setMetadataProfile] = useState<number | null>(null);
   const [root, setRoot] = useState('');
   const [episodes, setEpisodes] = useState('future');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const show = item.app === 'sonarr';
+  const isBook = item.app === 'chaptarr';
   const target = targets?.[chosen];
 
   const choose = (list: AddTarget[], i: number) => {
     setChosen(i);
     setProfile(list[i]?.default_profile ?? null);
+    setMetadataProfile(list[i]?.default_metadata_profile ?? list[i]?.metadata_profiles?.[0]?.id ?? null);
     setRoot(list[i]?.default_root ?? '');
   };
 
   useEffect(() => {
     let stale = false;
-    fetchAddTargets(item.app, item.id)
+    fetchAddTargets(item.app, item.id, item.catalog_key, item.media_type)
       .then((list) => {
         if (stale) return;
         setTargets(list);
@@ -53,7 +60,7 @@ export const AddTitleDialog: React.FC<{ item: NewTitle; zone?: string | null; on
       })
       .catch((e) => { if (!stale) { setTargets([]); setError(e instanceof Error ? e.message : 'Could not ask where it can be added'); } });
     return () => { stale = true; };
-  }, [item.app, item.id, zone]);
+  }, [item.app, item.id, item.catalog_key, item.media_type, zone]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
@@ -66,7 +73,16 @@ export const AddTitleDialog: React.FC<{ item: NewTitle; zone?: string | null; on
     setBusy(true);
     setError('');
     try {
-      const r = await addTitle({ app: item.app, zone_id: target.zone_id, catalog_id: item.id, quality_profile_id: profile, root_folder: root, search, ...(show ? { episodes } : {}) });
+      const r = await addTitle({
+        app: item.app,
+        zone_id: target.zone_id,
+        catalog_id: item.id,
+        ...(isBook ? { catalog_key: item.catalog_key, media_type: item.media_type, metadata_profile_id: metadataProfile ?? undefined } : {}),
+        quality_profile_id: profile,
+        root_folder: root,
+        search,
+        ...(show ? { episodes } : {}),
+      });
       if (!r.success) throw new Error(r.message);
       onAdded();
     } catch (e) {
@@ -75,7 +91,8 @@ export const AddTitleDialog: React.FC<{ item: NewTitle; zone?: string | null; on
     }
   };
 
-  const ready = !!target && !!profile && !!root && !busy;
+  const needsMetadata = isBook && !!target?.metadata_profiles?.length;
+  const ready = !!target && !!profile && !!root && !busy && (!needsMetadata || !!metadataProfile);
   const upcoming = show && episodes === 'future';
   const button = 'flex items-center space-x-2 rounded-lg px-4 py-2 text-sm disabled:opacity-50';
   const primary = `${button} bg-sky-600 font-semibold text-white hover:bg-sky-500`;
@@ -92,7 +109,10 @@ export const AddTitleDialog: React.FC<{ item: NewTitle; zone?: string | null; on
           </div>
           <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800"><X className="h-4 w-4" /></button>
         </div>
-        {targets === null && <p className="flex items-center space-x-2 text-sm text-slate-400"><Loader2 className="h-4 w-4 animate-spin" /><span>Asking {show ? 'Sonarr' : 'Radarr'}…</span></p>}
+        {targets === null && <p className="flex items-center space-x-2 text-sm text-slate-400"><Loader2 className="h-4 w-4 animate-spin" /><span>Asking {show ? 'Sonarr' : isBook ? 'Chaptarr' : 'Radarr'}…</span></p>}
+        {isBook && item.media_type && (
+          <p className="text-xs text-slate-400">Format: <span className="font-semibold text-slate-200">{item.media_type === 'audiobook' ? 'Audiobook' : 'eBook'}</span></p>
+        )}
         {targets && targets.length > 0 && (
           <>
             {(targets.length > 1 || !target) && (
@@ -111,6 +131,13 @@ export const AddTitleDialog: React.FC<{ item: NewTitle; zone?: string | null; on
                 <label className="block space-y-1 text-xs text-slate-400"><span>Library folder</span>
                   <select value={root} disabled={busy} onChange={(e) => setRoot(e.target.value)} className={inputCls}>{target.root_folders.map((r) => <option key={r} value={r}>{r}</option>)}</select>
                 </label>
+                {needsMetadata && (
+                  <label className="block space-y-1 text-xs text-slate-400 col-span-2"><span>Metadata profile</span>
+                    <select value={metadataProfile ?? ''} disabled={busy} onChange={(e) => setMetadataProfile(Number(e.target.value))} className={inputCls}>
+                      {(target.metadata_profiles ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </label>
+                )}
               </div>
             )}
             {target && show && (

@@ -131,6 +131,8 @@ mod tests {
             updated_at: Utc::now() - ChronoDuration::days(400),
             artist_id: None,
             album_id: None,
+            author_id: None,
+            book_id: None,
             zone_id: None,
         };
         db.save_arr_grab(&grab).unwrap();

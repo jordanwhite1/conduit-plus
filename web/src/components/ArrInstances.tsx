@@ -1,13 +1,13 @@
 // web/src/components/ArrInstances.tsx
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Boxes, Check, CheckCircle2, Copy, Film, Globe, Music, Plug, Plus, RotateCcw, Trash2, Tv, X, XCircle } from 'lucide-react';
+import { AlertTriangle, BookOpen, Boxes, Check, CheckCircle2, Copy, Film, Globe, Music, Plug, Plus, RotateCcw, Trash2, Tv, X, XCircle } from 'lucide-react';
 import { ArrCallbackStatus, DownloadClientInstance, fetchArrCallbacks, fetchDownloadClients, setupArrCallback, testArrCallback, testArrConnection, triggerArrSyncNow } from '../services/api';
 import { DownloadClientPanel } from './DownloadClientPanel';
 import { AppConfig, ArrNodeConfig, ArrTestConnectionResponse, ZoneConfig } from '../types';
 
-export type ArrApp = 'sonarr' | 'radarr' | 'lidarr';
-export const ARR_APPS: ArrApp[] = ['sonarr', 'radarr', 'lidarr'];
+export type ArrApp = 'sonarr' | 'radarr' | 'lidarr' | 'chaptarr';
+export const ARR_APPS: ArrApp[] = ['sonarr', 'radarr', 'lidarr', 'chaptarr'];
 
 /** Where an instance lives: the single global slot, or one zone's slot. */
 type Scope = 'global' | string;
@@ -22,6 +22,7 @@ const APP_INFO: Record<ArrApp, { label: string; media: string; icon: typeof Tv; 
   sonarr: { label: 'Sonarr', media: 'TV shows', icon: Tv, port: 8989, version: 3, color: 'text-sky-400 bg-sky-500/10 border-sky-500/20', events: 'On Grab, Import, Upgrade, Rename, Series Add/Delete and Health Issue' },
   radarr: { label: 'Radarr', media: 'Movies', icon: Film, port: 7878, version: 3, color: 'text-amber-400 bg-amber-500/10 border-amber-500/20', events: 'On Grab, Import, Upgrade, Rename, Movie Added/Delete and Health Issue' },
   lidarr: { label: 'Lidarr', media: 'Music', icon: Music, port: 8686, version: 1, color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', events: 'On Grab, Release Import, Upgrade, Rename, Artist Add/Delete and Health Issue' },
+  chaptarr: { label: 'Chaptarr', media: 'Books', icon: BookOpen, port: 8787, version: 1, color: 'text-rose-400 bg-rose-500/10 border-rose-500/20', events: 'On Grab, Import, Upgrade, Rename, Author/Book Added/Delete, Book file delete and Health Issue' },
 };
 
 const inputCls = 'w-full rounded-lg border border-slate-700 bg-slate-800 py-1.5 px-3 text-sm text-slate-200 focus:border-brand-500 focus:outline-none';
@@ -65,7 +66,7 @@ export const removeArrInstance = (config: AppConfig, app: ArrApp, scope: Scope):
 
 /** The parts of the settings this page edits, for spotting unsaved changes. */
 export const arrSettingsKey = (config: AppConfig) =>
-  JSON.stringify([config.sonarr, config.radarr, config.lidarr, config.zones || []]);
+  JSON.stringify([config.sonarr, config.radarr, config.lidarr, config.chaptarr, config.zones || []]);
 
 const newZoneId = (config: AppConfig, name: string) => {
   const base = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'zone';
@@ -184,7 +185,7 @@ const AddInstanceModal: React.FC<{
 
         <div>
           <span className={labelCls}>What are you adding?</span>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {ARR_APPS.map((a) => {
               const Icon = APP_INFO[a].icon;
               return (
@@ -363,9 +364,11 @@ const CallbackPanel: React.FC<{
       return null;
     }
   };
-  // A working webhook only gets a button when the address above is a different one.
+  // A working webhook only gets a button when the address above is a different one. Some apps
+  // (Chaptarr) hide the webhook URL in their API, so there is nothing to compare against.
   const target = originOf(conduitUrl);
-  const switching = state === 'connected' && target !== null && originOf(status?.webhook_url) !== target;
+  const urlHidden = !status?.webhook_url || /^\*+$/.test(status.webhook_url.trim());
+  const switching = state === 'connected' && target !== null && !urlHidden && originOf(status?.webhook_url) !== target;
   const showSetup = state === 'missing' || state === 'needs_fix' || switching;
 
   return (
@@ -403,10 +406,10 @@ const CallbackPanel: React.FC<{
         </div>
       </div>
 
-      {status?.webhook_url && (
+      {(status?.webhook_url || status?.webhook_name) && (
         <p className="break-all font-mono text-[11px] text-slate-400">
           {status.webhook_name ? `${status.webhook_name}: ` : ''}
-          {status.webhook_url}
+          {status.webhook_url ?? <span className="font-sans text-slate-500">address hidden by {info.label}</span>}
         </p>
       )}
       {status?.problems?.map((p) => (
@@ -533,7 +536,7 @@ const InstanceCard: React.FC<{
       </div>
       <ConnectionTest app={app} node={node} />
 
-      {app !== 'lidarr' && (
+      {app !== 'lidarr' && app !== 'chaptarr' && (
         <details className="rounded-lg border border-slate-800 bg-slate-900/40 px-3 py-2">
           <summary className="cursor-pointer text-xs font-semibold text-slate-300">Plex path mapping (optional)</summary>
           <p className="mt-2 text-xs text-slate-400">
@@ -693,7 +696,7 @@ export const ArrInstances: React.FC<{
     <div className="max-w-5xl space-y-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-bold text-slate-200">Sonarr, Radarr &amp; Lidarr Instances</h2>
+          <h2 className="text-lg font-bold text-slate-200">Sonarr, Radarr, Lidarr &amp; Chaptarr Instances</h2>
           <p className="mt-1 text-sm text-slate-400">
             One global instance of each app, plus one per zone. A zone without its own instance uses the global one.
           </p>
@@ -720,7 +723,7 @@ export const ArrInstances: React.FC<{
       <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-[16rem] flex-1">
-            <label htmlFor="conduit-callback-url" className={labelCls}>Conduit's address, as Sonarr, Radarr and Lidarr reach it</label>
+            <label htmlFor="conduit-callback-url" className={labelCls}>Conduit's address, as Sonarr, Radarr, Lidarr and Chaptarr reach it</label>
             <input
               id="conduit-callback-url"
               value={conduitUrl}

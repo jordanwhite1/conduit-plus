@@ -182,14 +182,19 @@ const FetcherSetupGuide: React.FC<{ nodes: Record<string, TransmissionNodeConfig
     );
   }
 
+  const type = choices.find((c) => c.key === node)?.type ?? 'transmission';
   const scriptPath = status?.suggested_script_path ?? '/config/conduit-fetch-hook.sh';
+  const rdtHookArgs = `--name %N --hash %I --dir %R --node ${node} --source %F`;
+  const hookArgsOk = type !== 'rdtclient' || (status?.hook_args ?? '').trim() === rdtHookArgs;
   const urlLooksLocal = /^https?:\/\/(localhost|127\.|\[::1\])/i.test(conduitUrl);
   const urlOk = /^https?:\/\/[A-Za-z0-9.:[\]_-]+(\/[A-Za-z0-9._~/-]*)?$/.test(conduitUrl.trim());
   const commandReady = !!token && plain(token) && plain(container) && urlOk;
   const base = conduitUrl.trim().replace(/\/+$/, '');
   const query = `node=${encodeURIComponent(node)}&url=${encodeURIComponent(base)}${insecure ? '&insecure=true' : ''}`;
+  // The linuxserver images run Transmission/qBittorrent/Deluge as `abc`; RDTClient runs as root.
+  const execUser = type === 'rdtclient' ? '' : '-u abc ';
   const installCmd =
-    `docker exec -u abc ${plain(container) ? container : '<container>'} sh -c 'curl -fsS ${insecure ? '-k ' : ''}` +
+    `docker exec ${execUser}${plain(container) ? container : '<container>'} sh -c 'curl -fsS ${insecure ? '-k ' : ''}` +
     `-H "Authorization: Bearer ${token ?? '<token from step 2>'}" "${base}/api/sync/hook-script/install?${query}" ` +
     `-o ${scriptPath} && chmod 755 ${scriptPath} && ${scriptPath} --check'`;
 
@@ -203,7 +208,11 @@ const FetcherSetupGuide: React.FC<{ nodes: Record<string, TransmissionNodeConfig
   const queueTop = status?.queue_dirs[0]?.dir.split('/').filter(Boolean)[0];
   const hookOn = status?.hook_enabled === true;
   const hookOurs = hookOn && status?.hook_filename === scriptPath;
-  const hookState: StepState = hookOurs ? 'done' : hookOn ? 'warn' : 'todo';
+  const run = status?.last_run ?? null;
+  const manualHook = status ? !status.hook_switch_supported : false;
+  const hookState: StepState = manualHook
+    ? (run?.staged || (hookOurs && hookArgsOk) ? 'done' : hookOn ? 'warn' : 'todo')
+    : hookOurs ? 'done' : hookOn ? 'warn' : 'todo';
   const bh = status?.blackhole ?? [];
   const folderState: StepState = !status
     ? 'todo'
@@ -214,7 +223,6 @@ const FetcherSetupGuide: React.FC<{ nodes: Record<string, TransmissionNodeConfig
           ? 'warn'
           : 'done'
         : 'warn';
-  const run = status?.last_run ?? null;
   const runState: StepState = !run ? 'todo' : run.staged && !run.copy_ok ? 'fail' : run.staged ? 'done' : 'warn';
 
   const makeToken = async () => {
@@ -284,8 +292,7 @@ const FetcherSetupGuide: React.FC<{ nodes: Record<string, TransmissionNodeConfig
     }
   };
 
-  const type = choices.find((c) => c.key === node)?.type ?? 'transmission';
-  const client = { transmission: 'Transmission', qbittorrent: 'qBittorrent', deluge: 'Deluge', synapse: 'Synapse' }[type];
+  const client = { transmission: 'Transmission', qbittorrent: 'qBittorrent', deluge: 'Deluge', synapse: 'Synapse', rdtclient: 'RDTClient' }[type];
 
   return (
     <div className="rounded-2xl border border-brand-500/30 bg-slate-900/60 p-6 space-y-5">
@@ -380,8 +387,8 @@ const FetcherSetupGuide: React.FC<{ nodes: Record<string, TransmissionNodeConfig
           )}
           <p>
             Copy this, then paste it into a terminal on the computer that runs Docker. It downloads the script into {client}'s
-            config folder, so it survives updates, and runs its self-check as the user {client} runs as (<code>abc</code> in the
-            linuxserver image).
+            config folder, so it survives updates, and runs its self-check as the user {client} runs as
+            {type === 'rdtclient' ? ' (usually root).' : ' (<code>abc</code> in the linuxserver image).'}
           </p>
           <div className="flex items-start gap-2 rounded-xl border border-slate-800 bg-slate-950 p-2.5">
             <pre className="flex-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] text-sky-300">{installCmd}</pre>
@@ -467,7 +474,42 @@ const FetcherSetupGuide: React.FC<{ nodes: Record<string, TransmissionNodeConfig
         </Step>
 
         <Step n={5} title={`Tell ${client} to run the script`} state={hookState}>
-          <>
+          {manualHook ? (
+            <>
+              {hookOn && hookOurs && hookArgsOk && (
+                <p className="text-emerald-300">
+                  On: RDTClient runs <code>{scriptPath}</code> with the right arguments.
+                </p>
+              )}
+              {hookOn && hookArgsOk && !hookOurs && (
+                <p className="text-amber-300">
+                  RDTClient runs a different script (<code>{status?.hook_filename}</code>). Set RunOnTorrentCompleteFileName to <code>{scriptPath}</code>.
+                </p>
+              )}
+              {hookOn && !hookArgsOk && (
+                <p className="text-amber-300">
+                  RDTClient's arguments don't match. Currently: <code>{status?.hook_args || '(empty)'}</code>. Use: <code>{rdtHookArgs}</code>.
+                </p>
+              )}
+              <p>
+                {hookOn
+                  ? 'RDTClient runs its finish hook from its own settings; Conduit can verify it but cannot change it. The values Conduit needs are:'
+                  : 'Off. RDTClient runs its finish hook from its own settings, so Conduit cannot switch it on for you. In RDTClient open Settings → Download Client (the global completion hook) and set:'}
+              </p>
+              <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-sky-300">
+                <div><span className="text-slate-400">RunOnTorrentCompleteFileName</span> = <span className="break-all">{scriptPath}</span></div>
+                <div><span className="text-slate-400">RunOnTorrentCompleteArguments</span> = <span className="break-all">{rdtHookArgs}</span></div>
+              </div>
+              <p>
+                RDTClient adds the quotes around the placeholders itself and runs the hook inside its container. It stops a hook
+                that runs longer than 10 minutes, so use hard links (step 4) so staging finishes right away.
+              </p>
+              {run?.staged && (
+                <p className="text-emerald-300">Hook ran: the last finished download was reported to Conduit.</p>
+              )}
+            </>
+          ) : (
+            <>
               {hookOurs && (
                 <p className="text-emerald-300">
                   On: {client} runs <code>{scriptPath}</code> when a download finishes.
@@ -499,7 +541,8 @@ const FetcherSetupGuide: React.FC<{ nodes: Record<string, TransmissionNodeConfig
               </div>
               {!check && !hookOurs && <p className="text-[11px] text-slate-500">Finish step 4 first, so {client} doesn't run a script that isn't there.</p>}
               {hookError && <p className="text-rose-300">{hookError}</p>}
-          </>
+            </>
+          )}
         </Step>
 
         <Step n={6} title="Sonarr and Radarr use the same folders" state={folderState}>
@@ -508,7 +551,7 @@ const FetcherSetupGuide: React.FC<{ nodes: Record<string, TransmissionNodeConfig
             then import from the folder the script copies into. The names below are compared by their last folder, because each app sees
             the shared disk under its own path.
           </p>
-          {status && bh.length === 0 && <p className="text-amber-300">No Sonarr, Radarr or Lidarr is set up for this fetcher yet (Settings → Arr Stack).</p>}
+          {status && bh.length === 0 && <p className="text-amber-300">No Sonarr, Radarr, Lidarr or Chaptarr is set up for this fetcher yet (Settings → Arr Stack).</p>}
           {bh.map((b, i) => {
             const bad = b.error || b.watch_folder_ok === false || b.torrent_folder_ok === false;
             const tone = bad ? 'border-rose-500/30' : b.watch_folder_ok ? 'border-emerald-500/30' : 'border-slate-700';

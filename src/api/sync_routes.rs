@@ -98,6 +98,7 @@ pub(crate) fn app_for_media_type(media_type: &str) -> Option<crate::config::ArrA
         "tv" | "series" | "anime" => Some(ArrApp::Sonarr),
         "movie" | "movies" => Some(ArrApp::Radarr),
         "music" => Some(ArrApp::Lidarr),
+        "books" | "book" | "ebook" | "ebooks" | "audiobook" | "audiobooks" => Some(ArrApp::Chaptarr),
         _ => None,
     }
 }
@@ -996,7 +997,8 @@ pub(crate) async fn render_hook_script(params: HookScriptQueryParams, config_mgr
 """
 Conduit Intake Hook Script (conduit-fetch-hook.py)
 Automated multi-tier media classification, intake staging, and notification dispatch.
-Supports zero-copy hardlinks (cp -al) and integrates with Sonarr, Radarr, and Lidarr pipelines.
+Supports zero-copy hardlinks (cp -al) and integrates with Sonarr, Radarr, Chaptarr and Lidarr pipelines.
+RDTClient: --name %N --hash %I --dir %R --node <key> --source %F
 
 Environment Variables consumed from Transmission daemon:
   TR_APP_VERSION, TR_TIME_LOCALTIME, TR_TORRENT_BYTES_DOWNLOADED,
@@ -1035,6 +1037,7 @@ def main():
     parser.add_argument("--bytes", default=os.environ.get("TR_TORRENT_BYTES_DOWNLOADED", ""), help="Bytes Downloaded")
     parser.add_argument("--app-version", default=os.environ.get("TR_APP_VERSION", ""), help="Transmission Version")
     parser.add_argument("--localtime", default=os.environ.get("TR_TIME_LOCALTIME", ""), help="Local Time")
+    parser.add_argument("--source", default="", help="Content file/folder to stage (RDTClient %F)")
     parser.add_argument("--node", default=CONDUIT_NODE_NAME, help="Fetcher name in Conduit")
     parser.add_argument("--debug", "-d", action="store_true", default=CONDUIT_DEBUG, help="Enable verbose debug logging")
     parser.add_argument("passed", nargs="*", help="qBittorrent: \"%%N\" \"%%K\" \"%%D\" \"%%T\" \"%%F\". Deluge's Execute plugin: hash, name, folder")
@@ -1057,6 +1060,18 @@ def main():
     tracker_url = args.tracker.strip()
     node_name = args.node.strip()
     is_debug = args.debug
+
+    # RDTClient passes the actual content path via --source (%F). It can be a single file or a
+    # folder, possibly renamed by RDTClient's local path plan; that path's own name is what gets
+    # staged into the queue folder, so use it as the bucket name too.
+    source_override = args.source.strip()
+    if source_override:
+        if ".." in source_override.replace("\\", "/").split("/"):
+            print(f"[ERROR] Refusing unsafe source path: {{source_override!r}}", file=sys.stderr)
+            sys.exit(1)
+        staged_base = os.path.basename(source_override.rstrip("/\\"))
+        if staged_base:
+            torrent_name = staged_base
 
     if not torrent_name:
         print("[ERROR] Torrent name is required (pass via TR_TORRENT_NAME or --name)", file=sys.stderr)
@@ -1149,7 +1164,8 @@ def main():
         print(f"[ERROR] Refusing unsafe torrent name: {{torrent_name!r}}", file=sys.stderr)
         sys.exit(1)
     os.makedirs(target_dir, exist_ok=True)
-    source_path = os.path.join(download_dir, torrent_name) if download_dir else torrent_name
+    # RDTClient passes the actual content path via --source (%F); others give the torrent folder.
+    source_path = source_override if source_override else (os.path.join(download_dir, torrent_name) if download_dir else torrent_name)
 
     import shlex
     cmd_parts = shlex.split(post_cmd) if post_cmd else ["cp", "-av"]
@@ -1229,6 +1245,7 @@ if __name__ == "__main__":
             let pl_code = format!(r#"#!/usr/bin/env perl
 # Conduit Intake Hook Script (conduit-fetch-hook.pl)
 # Automated multi-tier media classification, intake staging, and notification dispatch.
+# RDTClient: --name %N --hash %I --dir %R --node <key> --source %F
 use strict;
 use warnings;
 use Getopt::Long;
@@ -1254,6 +1271,7 @@ my $torrent_priority = $ENV{{TR_TORRENT_PRIORITY}} || "";
 my $bytes_downloaded = $ENV{{TR_TORRENT_BYTES_DOWNLOADED}} || "";
 my $app_version      = $ENV{{TR_APP_VERSION}} || "";
 my $time_localtime   = $ENV{{TR_TIME_LOCALTIME}} || "";
+my $content_source   = "";
 my $node_name        = $CONDUIT_NODE_NAME;
 my $is_debug         = $CONDUIT_DEBUG ? 1 : 0;
 
@@ -1268,6 +1286,7 @@ GetOptions(
     "bytes=i"       => \$bytes_downloaded,
     "app-version=s" => \$app_version,
     "localtime=s"   => \$time_localtime,
+    "source=s"      => \$content_source,
     "node=s"        => \$node_name,
     "debug|d"       => \$is_debug,
 );
@@ -1283,6 +1302,18 @@ if (@ARGV && !$torrent_name) {{
     if ($download_dir && defined $p[4] && index($p[4], $top) == 0 && length($p[4]) > length($top)) {{
         ($torrent_name) = split m{{/}}, substr($p[4], length $top);
     }}
+}}
+
+# RDTClient passes the actual content path via --source (%F). It can be a single file or a
+# folder, possibly renamed by RDTClient's local path plan; that path's own name is what gets
+# staged into the queue folder, so use it as the bucket name too.
+if ($content_source ne "") {{
+    if (grep {{ $_ eq ".." }} split(m{{[/\\]}}, $content_source)) {{
+        print STDERR "[ERROR] Refusing unsafe source path: $content_source\n";
+        exit 1;
+    }}
+    my ($source_base) = $content_source =~ m{{([^/\\]+)/*$}};
+    $torrent_name = $source_base if defined $source_base && $source_base ne "";
 }}
 
 die "[ERROR] Torrent name is required\n" unless $torrent_name;
@@ -1359,7 +1390,8 @@ if ($torrent_name =~ m{{^/}} || grep {{ $_ eq ".." }} split(m{{/}}, $torrent_nam
     exit 1;
 }}
 make_path($target_dir) unless -d $target_dir;
-my $source_path = $download_dir ? "$download_dir/$torrent_name" : $torrent_name;
+# RDTClient passes the actual content path via --source (%F); others give the torrent folder.
+my $source_path = $content_source ne "" ? $content_source : ($download_dir ? "$download_dir/$torrent_name" : $torrent_name);
 
 my @cmd_parts = split(/\s+/, $post_cmd || "cp -av");
 # Only plain copy/link programs with options; anything else falls back to cp -av.
@@ -1428,6 +1460,8 @@ if ($n_resp->{{success}}) {{
 # Transmission: script-torrent-done-filename. qBittorrent: run on torrent finished, as
 #   conduit-fetch-hook.sh "%N" "%K" "%D" "%T" "%F"
 # Deluge: Execute plugin, event "Torrent Complete". Conduit can set each of these for you.
+# RDTClient (Settings -> Download Client -> RunOnTorrentCompleteFileName/Arguments):
+#   conduit-fetch-hook.sh --name %N --hash %I --dir %R --node <node-key> --source %F
 
 set -e
 
@@ -1443,13 +1477,57 @@ case "$CONDUIT_INSECURE" in
     1|true|yes|TRUE|YES) CURL_INSECURE_FLAG="-k" ;;
 esac
 
-# Parse CLI arguments and debug flag
+# Parse CLI arguments and debug flag. RDTClient passes --name/--hash/--dir/--node/--source;
+# Transmission uses environment variables, qBittorrent passes positional "%N" "%K" "%D" "%T" "%F",
+# and Deluge passes hash, name, folder as positionals.
 CONDUIT_CHECK=0
-for arg in "$@"; do
-    case "$arg" in
+OPT_NAME=""; OPT_HASH=""; OPT_DIR=""; OPT_TRACKER=""; OPT_SOURCE=""
+OPT_NODE=""; OPT_ID=""; OPT_LABELS=""; OPT_PRIORITY=""; OPT_BYTES=""
+OPT_APP_VERSION=""; OPT_TIME_LOCAL=""
+P1=""; P2=""; P3=""; P4=""; P5=""; PCOUNT=0
+add_positional() {{
+    PCOUNT=$((PCOUNT + 1))
+    case "$PCOUNT" in
+        1) P1="$1" ;;
+        2) P2="$1" ;;
+        3) P3="$1" ;;
+        4) P4="$1" ;;
+        5) P5="$1" ;;
+    esac
+}}
+while [ $# -gt 0 ]; do
+    case "$1" in
         --debug|-d) CONDUIT_DEBUG=1 ;;
         --check) CONDUIT_CHECK=1 ;;
+        --name) if [ $# -ge 2 ]; then OPT_NAME="$2"; shift; fi ;;
+        --name=*) OPT_NAME="${{1#*=}}" ;;
+        --hash) if [ $# -ge 2 ]; then OPT_HASH="$2"; shift; fi ;;
+        --hash=*) OPT_HASH="${{1#*=}}" ;;
+        --dir) if [ $# -ge 2 ]; then OPT_DIR="$2"; shift; fi ;;
+        --dir=*) OPT_DIR="${{1#*=}}" ;;
+        --tracker) if [ $# -ge 2 ]; then OPT_TRACKER="$2"; shift; fi ;;
+        --tracker=*) OPT_TRACKER="${{1#*=}}" ;;
+        --source) if [ $# -ge 2 ]; then OPT_SOURCE="$2"; shift; fi ;;
+        --source=*) OPT_SOURCE="${{1#*=}}" ;;
+        --node) if [ $# -ge 2 ]; then OPT_NODE="$2"; shift; fi ;;
+        --node=*) OPT_NODE="${{1#*=}}" ;;
+        --id) if [ $# -ge 2 ]; then OPT_ID="$2"; shift; fi ;;
+        --id=*) OPT_ID="${{1#*=}}" ;;
+        --labels) if [ $# -ge 2 ]; then OPT_LABELS="$2"; shift; fi ;;
+        --labels=*) OPT_LABELS="${{1#*=}}" ;;
+        --priority) if [ $# -ge 2 ]; then OPT_PRIORITY="$2"; shift; fi ;;
+        --priority=*) OPT_PRIORITY="${{1#*=}}" ;;
+        --bytes) if [ $# -ge 2 ]; then OPT_BYTES="$2"; shift; fi ;;
+        --bytes=*) OPT_BYTES="${{1#*=}}" ;;
+        --app-version) if [ $# -ge 2 ]; then OPT_APP_VERSION="$2"; shift; fi ;;
+        --app-version=*) OPT_APP_VERSION="${{1#*=}}" ;;
+        --localtime) if [ $# -ge 2 ]; then OPT_TIME_LOCAL="$2"; shift; fi ;;
+        --localtime=*) OPT_TIME_LOCAL="${{1#*=}}" ;;
+        --) shift; while [ $# -gt 0 ]; do add_positional "$1"; shift; done ;;
+        -*) ;;
+        *) add_positional "$1" ;;
     esac
+    if [ $# -gt 0 ]; then shift; fi
 done
 
 # POSIX escape helper for JSON strings (handles double quotes, backslashes, and multiline trackers)
@@ -1539,24 +1617,36 @@ is_hash() {{
     case "$1" in ''|*[!0-9a-fA-F]*) return 1 ;; esac
     [ "${{#1}}" -eq 40 ] || [ "${{#1}}" -eq 64 ]
 }}
-if [ -z "$TR_TORRENT_NAME" ] && is_hash "$1" && ! is_hash "$2"; then
-    set -- "$2" "$1" "$3"
+if [ -z "$OPT_NAME" ] && [ -z "$TR_TORRENT_NAME" ] && is_hash "$P1" && ! is_hash "$P2"; then
+    P1_OLD="$P1"; P1="$P2"; P2="$P1_OLD"
 fi
-NAME="${{TR_TORRENT_NAME:-$1}}"
-HASH="${{TR_TORRENT_HASH:-$2}}"
-DIR="${{TR_TORRENT_DIR:-$3}}"
-TRACKER="${{TR_TORRENT_TRACKERS:-$4}}"
-ID="${{TR_TORRENT_ID:-}}"
-LABELS="${{TR_TORRENT_LABELS:-}}"
-PRIORITY="${{TR_TORRENT_PRIORITY:-}}"
-BYTES="${{TR_TORRENT_BYTES_DOWNLOADED:-}}"
-APP_VERSION="${{TR_APP_VERSION:-}}"
-TIME_LOCAL="${{TR_TIME_LOCALTIME:-}}"
-NODE="${{CONDUIT_NODE_NAME}}"
+NAME="${{OPT_NAME:-${{TR_TORRENT_NAME:-$P1}}}}"
+HASH="${{OPT_HASH:-${{TR_TORRENT_HASH:-$P2}}}}"
+DIR="${{OPT_DIR:-${{TR_TORRENT_DIR:-$P3}}}}"
+TRACKER="${{OPT_TRACKER:-${{TR_TORRENT_TRACKERS:-$P4}}}}"
+ID="${{OPT_ID:-${{TR_TORRENT_ID:-}}}}"
+LABELS="${{OPT_LABELS:-${{TR_TORRENT_LABELS:-}}}}"
+PRIORITY="${{OPT_PRIORITY:-${{TR_TORRENT_PRIORITY:-}}}}"
+BYTES="${{OPT_BYTES:-${{TR_TORRENT_BYTES_DOWNLOADED:-}}}}"
+APP_VERSION="${{OPT_APP_VERSION:-${{TR_APP_VERSION:-}}}}"
+TIME_LOCAL="${{OPT_TIME_LOCAL:-${{TR_TIME_LOCALTIME:-}}}}"
+NODE="${{OPT_NODE:-$CONDUIT_NODE_NAME}}"
+SOURCE="$OPT_SOURCE"
+# RDTClient passes the actual content path via --source (%F). It can be a single file or a
+# folder, possibly renamed by RDTClient's local path plan; that path's own name is what gets
+# staged into the queue folder, so use it as the bucket name too.
+if [ -n "$SOURCE" ]; then
+    case "/$SOURCE/" in
+        */../*) echo "[ERROR] Refusing unsafe source path: $SOURCE" >&2; exit 1 ;;
+    esac
+    SOURCE_TRIMMED="${{SOURCE%/}}"
+    SOURCE_BASE="${{SOURCE_TRIMMED##*/}}"
+    [ -n "$SOURCE_BASE" ] && NAME="$SOURCE_BASE"
+fi
 # A renamed torrent keeps its old name on disk, so use that one.
-if [ -z "$TR_TORRENT_NAME" ] && [ -n "$5" ] && [ -n "$DIR" ]; then
-    CONTENT="${{5#"${{DIR%/}}"/}}"
-    [ "$CONTENT" != "$5" ] && [ -n "$CONTENT" ] && NAME="${{CONTENT%%/*}}"
+if [ -z "$OPT_NAME" ] && [ -z "$TR_TORRENT_NAME" ] && [ -z "$SOURCE" ] && [ -n "$P5" ] && [ -n "$DIR" ]; then
+    CONTENT="${{P5#"${{DIR%/}}"/}}"
+    [ "$CONTENT" != "$P5" ] && [ -n "$CONTENT" ] && NAME="${{CONTENT%%/*}}"
 fi
 
 if [ -z "$NAME" ]; then
@@ -1728,9 +1818,15 @@ case "$NAME" in
     /*) echo "[ERROR] Refusing unsafe torrent name: $NAME" >&2; exit 1 ;;
 esac
 mkdir -p "$TARGET_DIR"
-SOURCE_PATH="$NAME"
-if [ -n "$DIR" ]; then
+if [ -n "$SOURCE" ]; then
+    case "/$SOURCE/" in
+        */../*) echo "[ERROR] Refusing unsafe source path: $SOURCE" >&2; exit 1 ;;
+    esac
+    SOURCE_PATH="$SOURCE"
+elif [ -n "$DIR" ]; then
     SOURCE_PATH="$DIR/$NAME"
+else
+    SOURCE_PATH="$NAME"
 fi
 
 echo "[EXEC] $POST_CMD -- \"$SOURCE_PATH\" \"$TARGET_DIR/\""
@@ -1843,6 +1939,28 @@ mod hook_script_tests {
             assert!(!hook_value_ok(bad, ":/.-_[]%~"), "{bad}");
         }
     }
+
+    #[tokio::test]
+    async fn hook_scripts_accept_the_rdtclient_source_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::ConfigManager::load_or_init(dir.path().join("config.json")).await.unwrap();
+        for format in ["sh", "bash", "py", "pl"] {
+            let params = super::HookScriptQueryParams {
+                format: Some(format.into()),
+                url: Some("http://conduit.example.com:4242".into()),
+                node: Some("rdt".into()),
+                api_key: Some("cnd_test-key".into()),
+                insecure: None,
+            };
+            let resp = super::render_hook_script(params, &config).await;
+            let bytes = axum::body::to_bytes(axum::response::IntoResponse::into_response(resp).into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let text = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(text.contains("--source"), "{format} script lacks --source");
+            assert!(text.contains("--name %N --hash %I --dir %R --node"), "{format} script lacks the RDTClient arguments");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1889,7 +2007,7 @@ mod software_routing_tests {
         assert_eq!(app_for_media_type("anime"), Some(ArrApp::Sonarr));
         assert_eq!(app_for_media_type("movie"), Some(ArrApp::Radarr));
         assert_eq!(app_for_media_type("music"), Some(ArrApp::Lidarr));
-        assert_eq!(app_for_media_type("books"), None);
+        assert_eq!(app_for_media_type("books"), Some(ArrApp::Chaptarr));
     }
 
     #[test]
@@ -1925,6 +2043,8 @@ mod software_routing_tests {
             movie_id: None,
             artist_id: None,
             album_id: None,
+            author_id: None,
+            book_id: None,
             zone_id: None,
             season_number: None,
             episode_numbers: None,

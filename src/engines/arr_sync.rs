@@ -136,7 +136,7 @@ fn resolve_target(config: &AppConfig, app: ArrApp, replica: &ArrNodeConfig) -> a
 /// The base of `app`'s API. The path version is fixed per app and unrelated to the release
 /// number: Radarr 4, 5 and 6 all serve `/api/v3`.
 pub fn api_base(app: ArrApp, node: &ArrNodeConfig) -> String {
-    let version = if app == ArrApp::Lidarr { 1 } else { 3 };
+    let version = if matches!(app, ArrApp::Lidarr | ArrApp::Chaptarr) { 1 } else { 3 };
     format!("{}/api/v{version}", node.base_url.trim_end_matches('/'))
 }
 
@@ -145,6 +145,7 @@ fn library_path(app: ArrApp) -> &'static str {
         ArrApp::Sonarr => "series",
         ArrApp::Radarr => "movie",
         ArrApp::Lidarr => "artist",
+        ArrApp::Chaptarr => "author",
     }
 }
 
@@ -155,6 +156,10 @@ fn item_key(app: ArrApp, item: &Value) -> Option<String> {
         ArrApp::Sonarr => number("tvdbId"),
         ArrApp::Radarr => number("tmdbId"),
         ArrApp::Lidarr => item["foreignArtistId"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+        ArrApp::Chaptarr => ["foreignAuthorId", "hardcoverAuthorId", "goodreadsAuthorId", "openLibraryAuthorId"]
+            .iter()
+            .find_map(|k| item[*k].as_str().filter(|s| !s.is_empty()).map(str::to_string))
+            .or_else(|| item["id"].as_i64().filter(|id| *id > 0).map(|id| format!("local:{id}"))),
     }
 }
 
@@ -217,6 +222,7 @@ pub(crate) fn prepare_item(app: ArrApp, mut item: Value, root_folder: &str, prof
             ArrApp::Sonarr => json!({ "searchForMissingEpisodes": false }),
             ArrApp::Radarr => json!({ "searchForMovie": false }),
             ArrApp::Lidarr => json!({ "searchForMissingAlbums": false }),
+            ArrApp::Chaptarr => json!({ "searchForMissingBooks": false }),
         };
         obj.insert("addOptions".into(), add_options);
     }
@@ -266,7 +272,8 @@ async fn replicate(
     };
     let source_profiles = names_by_id(&get_list(http, app, source, "qualityprofile").await?);
     let target_profiles = names_by_id(&get_list(http, app, target, "qualityprofile").await?);
-    let (source_metadata, target_metadata) = if app == ArrApp::Lidarr {
+    let needs_metadata = matches!(app, ArrApp::Lidarr | ArrApp::Chaptarr);
+    let (source_metadata, target_metadata) = if needs_metadata {
         (
             names_by_id(&get_list(http, app, source, "metadataprofile").await?),
             names_by_id(&get_list(http, app, target, "metadataprofile").await?),
@@ -278,7 +285,7 @@ async fn replicate(
     let url = format!("{}/{path}", api_base(app, target));
     let mut failures_in_a_row = 0;
     for item in missing {
-        let title = item["title"].as_str().or_else(|| item["artistName"].as_str()).unwrap_or("?").to_string();
+        let title = item["title"].as_str().or_else(|| item["artistName"].as_str()).or_else(|| item["authorName"].as_str()).unwrap_or("?").to_string();
         let profile_name = |key: &str, names: &HashMap<i64, String>| item[key].as_i64().and_then(|id| names.get(&id)).cloned();
 
         let prepared = map_profile(
@@ -287,7 +294,7 @@ async fn replicate(
             &target_profiles,
         )
         .and_then(|profile| {
-            let metadata = (app == ArrApp::Lidarr)
+            let metadata = needs_metadata
                 .then(|| map_profile(None, profile_name("metadataProfileId", &source_metadata).as_ref(), &target_metadata))
                 .transpose()?;
             Ok((profile, metadata))

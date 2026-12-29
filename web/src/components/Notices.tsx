@@ -75,10 +75,10 @@ const OpenNotice: React.FC<{ n: Notice; onMatch: (n: Notice) => void; onReplace:
       setBusy(false);
     }
   };
-  const canMatch = isAdmin && ['match', 'import', 'file'].includes(n.kind) && n.app !== 'lidarr';
+  const canMatch = isAdmin && ['match', 'import', 'file'].includes(n.kind) && n.app !== 'lidarr' && n.app !== 'chaptarr';
   const link = safeHttpUrl(n.link ?? undefined);
   // Only once it's known what it is; on the title's own page there's nowhere to go.
-  const about = ['incomplete', 'quality', 'import'].includes(n.kind) && n.app !== 'lidarr' && /^[0-9a-f]{40}$/i.test(n.target ?? '') && !window.location.pathname.startsWith('/title');
+  const about = ['incomplete', 'quality', 'import'].includes(n.kind) && n.app !== 'lidarr' && n.app !== 'chaptarr' && /^[0-9a-f]{40}$/i.test(n.target ?? '') && !window.location.pathname.startsWith('/title');
   return (
     <li className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
       <div className="flex items-start space-x-2.5">
@@ -355,7 +355,7 @@ const MatchDialog: React.FC<{ notice: Notice; onClose: () => void }> = ({ notice
   useEffect(() => {
     if (fixed) return;
     fetchDownloadClients()
-      .then((list) => setTargets(list.filter((i) => i.app !== 'lidarr' && i.config.arr_client_id != null).map((i) => ({ app: i.app, zone: i.zone_id ?? null, name: i.name }))))
+      .then((list) => setTargets(list.filter((i) => i.app !== 'lidarr' && i.app !== 'chaptarr' && i.config.arr_client_id != null).map((i) => ({ app: i.app, zone: i.zone_id ?? null, name: i.name }))))
       .catch(() => {});
   }, [fixed]);
 

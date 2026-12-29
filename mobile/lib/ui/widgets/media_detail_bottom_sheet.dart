@@ -453,7 +453,7 @@ class _MediaDetailBottomSheetState extends State<MediaDetailBottomSheet> with Si
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 32),
               child: Text(
-                'Directly query Sonarr, Radarr, or Lidarr indexers and grab alternative releases in 1-click.',
+                'Directly query Sonarr, Radarr, Lidarr, or Chaptarr indexers and grab alternative releases in 1-click.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: ConduitColors.textMuted, fontSize: 12),
               ),

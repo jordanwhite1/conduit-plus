@@ -16,7 +16,21 @@ pub struct AppConfig {
     #[serde(default)]
     pub lidarr: LidarrConfig,
     #[serde(default)]
+    pub chaptarr: ChaptarrConfig,
+    #[serde(default)]
     pub plex: PlexConfig,
+    /// Audiobookshelf server: rescan after Chaptarr imports, health and library counts.
+    #[serde(default)]
+    pub audiobookshelf: AudiobookshelfConfig,
+    /// Kavita server: rescan after Chaptarr imports, health and library counts.
+    #[serde(default)]
+    pub kavita: KavitaConfig,
+    /// Shelfmark book search / direct-download app: status, health and rescan hints.
+    #[serde(default)]
+    pub shelfmark: ShelfmarkConfig,
+    /// LazyLibrarian book manager: status, health and rescan hints.
+    #[serde(default)]
+    pub lazylibrarian: LazyLibrarianConfig,
     #[serde(default)]
     pub trakt: TraktConfig,
     #[serde(default)]
@@ -92,7 +106,9 @@ pub struct ZoneConfig {
     pub radarr: Option<ArrNodeConfig>,
     #[serde(default)]
     pub lidarr: Option<ArrNodeConfig>,
-    /// Instances that receive a copy of this zone's Sonarr/Radarr/Lidarr library, exactly like
+    #[serde(default)]
+    pub chaptarr: Option<ArrNodeConfig>,
+    /// Instances that receive a copy of this zone's Sonarr/Radarr/Lidarr/Chaptarr library, exactly like
     /// the global instance's `replicas`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sonarr_replicas: Vec<ArrNodeConfig>,
@@ -100,6 +116,8 @@ pub struct ZoneConfig {
     pub radarr_replicas: Vec<ArrNodeConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lidarr_replicas: Vec<ArrNodeConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chaptarr_replicas: Vec<ArrNodeConfig>,
     /// References `PlexConfig.nodes[].name` — which of the configured Plex servers belong to
     /// this zone (for scoping the Plex notify-takeover to just this zone's server(s)).
     #[serde(default)]
@@ -304,6 +322,134 @@ impl Default for LidarrConfig {
             replicas: Vec::new(),
             webhook_secret: None,
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ChaptarrConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_arr_interval")]
+    pub sync_interval_mins: u64,
+    #[serde(default, alias = "master")]
+    pub primary: Option<ArrNodeConfig>,
+    #[serde(default, alias = "slaves")]
+    pub replicas: Vec<ArrNodeConfig>,
+    #[serde(default)]
+    pub webhook_secret: Option<String>,
+}
+
+impl Default for ChaptarrConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            sync_interval_mins: 60,
+            primary: None,
+            replicas: Vec::new(),
+            webhook_secret: None,
+        }
+    }
+}
+
+/// An Audiobookshelf server Conduit rescans after Chaptarr imports.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct AudiobookshelfConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Base address, e.g. `http://audiobookshelf:13378`.
+    #[serde(default)]
+    pub url: String,
+    /// An admin user's API token (Settings → Users → account).
+    #[serde(default)]
+    pub api_token: String,
+    /// Ask Audiobookshelf to scan after a Chaptarr import, rename or delete. Off by default:
+    /// Audiobookshelf already watches its folders.
+    #[serde(default)]
+    pub rescan_on_import: bool,
+    /// Optional library chosen for a Chaptarr root folder (`from` is the Chaptarr path, `to` the
+    /// path as Audiobookshelf sees it; the library containing it is scanned).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<BookLibraryMapping>,
+}
+
+/// Maps a path as Chaptarr sees it to a library (or folder) as a book server sees it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct BookLibraryMapping {
+    /// The library's ID in the book server; empty means "work it out from the folder".
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// The library's folder as the book server sees it.
+    #[serde(default)]
+    pub path: String,
+    /// The same folder as Chaptarr sees it. Empty means it is the same as `path`.
+    #[serde(default)]
+    pub chaptarr_path: String,
+}
+
+/// A Kavita server Conduit rescans after Chaptarr imports.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct KavitaConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Base address, e.g. `http://kavita:5000`.
+    #[serde(default)]
+    pub url: String,
+    /// A user's Auth Key from User Settings → Manage Auth Keys. It must belong to an admin so it
+    /// can start scans.
+    #[serde(default)]
+    pub api_key: String,
+    /// Ask Kavita to scan after a Chaptarr import, rename or delete. Off by default.
+    #[serde(default)]
+    pub rescan_on_import: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<BookLibraryMapping>,
+}
+
+/// Shelfmark book search / direct-download app. Read-only integration: Conduit shows its status,
+/// reports failures in Platform Health, and can ask library servers to scan when it adds books.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ShelfmarkConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Base address, e.g. `http://shelfmark:8084`.
+    #[serde(default)]
+    pub url: String,
+    /// Shelfmark's API key (`SHELFMARK_API_KEY`, or `SHELFMARK_API_KEY_READONLY` on newer builds).
+    #[serde(default)]
+    pub api_key: String,
+    /// Ask configured Audiobookshelf/Kavita servers to scan when Shelfmark finishes a new book.
+    #[serde(default = "default_true")]
+    pub rescan_on_new_books: bool,
+}
+
+impl Default for ShelfmarkConfig {
+    fn default() -> Self {
+        Self { enabled: false, url: String::new(), api_key: String::new(), rescan_on_new_books: true }
+    }
+}
+
+/// LazyLibrarian book manager. Read-only integration: status, health, and optional library rescan
+/// hints when its library grows. Downloads are never routed through Conduit.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LazyLibrarianConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Base address, e.g. `http://lazylibrarian:5299`.
+    #[serde(default)]
+    pub url: String,
+    /// API key from Config → Server and Access → Enable API (the read-only key is enough).
+    #[serde(default)]
+    pub api_key: String,
+    /// Ask configured Audiobookshelf/Kavita servers to scan when LazyLibrarian adds a book.
+    #[serde(default = "default_true")]
+    pub rescan_on_new_books: bool,
+}
+
+impl Default for LazyLibrarianConfig {
+    fn default() -> Self {
+        Self { enabled: false, url: String::new(), api_key: String::new(), rescan_on_new_books: true }
     }
 }
 
@@ -535,16 +681,18 @@ pub enum ArrApp {
     Sonarr,
     Radarr,
     Lidarr,
+    Chaptarr,
 }
 
 impl ArrApp {
-    pub const ALL: [ArrApp; 3] = [ArrApp::Sonarr, ArrApp::Radarr, ArrApp::Lidarr];
+    pub const ALL: [ArrApp; 4] = [ArrApp::Sonarr, ArrApp::Radarr, ArrApp::Lidarr, ArrApp::Chaptarr];
 
     pub fn key(self) -> &'static str {
         match self {
             ArrApp::Sonarr => "sonarr",
             ArrApp::Radarr => "radarr",
             ArrApp::Lidarr => "lidarr",
+            ArrApp::Chaptarr => "chaptarr",
         }
     }
 
@@ -553,6 +701,7 @@ impl ArrApp {
             ArrApp::Sonarr => "Sonarr",
             ArrApp::Radarr => "Radarr",
             ArrApp::Lidarr => "Lidarr",
+            ArrApp::Chaptarr => "Chaptarr",
         }
     }
 
@@ -581,6 +730,7 @@ impl ZoneConfig {
             ArrApp::Sonarr => self.sonarr.as_ref(),
             ArrApp::Radarr => self.radarr.as_ref(),
             ArrApp::Lidarr => self.lidarr.as_ref(),
+            ArrApp::Chaptarr => self.chaptarr.as_ref(),
         }
     }
 
@@ -589,6 +739,7 @@ impl ZoneConfig {
             ArrApp::Sonarr => &self.sonarr_replicas,
             ArrApp::Radarr => &self.radarr_replicas,
             ArrApp::Lidarr => &self.lidarr_replicas,
+            ArrApp::Chaptarr => &self.chaptarr_replicas,
         }
     }
 
@@ -597,6 +748,7 @@ impl ZoneConfig {
             ArrApp::Sonarr => (self.sonarr.as_mut(), &mut self.sonarr_replicas),
             ArrApp::Radarr => (self.radarr.as_mut(), &mut self.radarr_replicas),
             ArrApp::Lidarr => (self.lidarr.as_mut(), &mut self.lidarr_replicas),
+            ArrApp::Chaptarr => (self.chaptarr.as_mut(), &mut self.chaptarr_replicas),
         }
     }
 }
@@ -1250,6 +1402,13 @@ pub(crate) fn default_filename_rules() -> HashMap<String, Vec<String>> {
         r"\bAAC\b".to_string(),
         r"\bWAV\b".to_string(),
     ]);
+    map.insert("books".to_string(), vec![
+        r"\bEPUB\b".to_string(),
+        r"\bMOBI\b".to_string(),
+        r"\bAZW3\b".to_string(),
+        r"\bM4B\b".to_string(),
+        r"\bAudiobook\b".to_string(),
+    ]);
     map
 }
 
@@ -1548,6 +1707,14 @@ impl AppConfig {
         if !b.conduit_url.trim().is_empty() && !web(&b.conduit_url) {
             problems.push("Blocklists: the address where fetchers reach Conduit must start with http:// or https://.".into());
         }
+        for (label, enabled, url) in [
+            ("Shelfmark", self.shelfmark.enabled, self.shelfmark.url.as_str()),
+            ("LazyLibrarian", self.lazylibrarian.enabled, self.lazylibrarian.url.as_str()),
+        ] {
+            if enabled && !web(url) {
+                problems.push(format!("{label}: the address must start with http:// or https://."));
+            }
+        }
         let secret = self.system.jwt_secret.trim();
         if secret.is_empty() || secret == SECRET_MASK {
             problems.push("The sign-in secret (system.jwt_secret) is missing.".to_string());
@@ -1562,6 +1729,7 @@ impl AppConfig {
             ArrApp::Sonarr => self.sonarr.enabled,
             ArrApp::Radarr => self.radarr.enabled,
             ArrApp::Lidarr => self.lidarr.enabled,
+            ArrApp::Chaptarr => self.chaptarr.enabled,
         }
     }
 
@@ -1570,6 +1738,7 @@ impl AppConfig {
             ArrApp::Sonarr => self.sonarr.sync_interval_mins,
             ArrApp::Radarr => self.radarr.sync_interval_mins,
             ArrApp::Lidarr => self.lidarr.sync_interval_mins,
+            ArrApp::Chaptarr => self.chaptarr.sync_interval_mins,
         }
     }
 
@@ -1578,6 +1747,7 @@ impl AppConfig {
             ArrApp::Sonarr => self.sonarr.primary.as_ref(),
             ArrApp::Radarr => self.radarr.primary.as_ref(),
             ArrApp::Lidarr => self.lidarr.primary.as_ref(),
+            ArrApp::Chaptarr => self.chaptarr.primary.as_ref(),
         }
     }
 
@@ -1586,6 +1756,7 @@ impl AppConfig {
             ArrApp::Sonarr => &self.sonarr.replicas,
             ArrApp::Radarr => &self.radarr.replicas,
             ArrApp::Lidarr => &self.lidarr.replicas,
+            ArrApp::Chaptarr => &self.chaptarr.replicas,
         }
     }
 
@@ -1594,6 +1765,7 @@ impl AppConfig {
             ArrApp::Sonarr => (self.sonarr.primary.as_mut(), &mut self.sonarr.replicas),
             ArrApp::Radarr => (self.radarr.primary.as_mut(), &mut self.radarr.replicas),
             ArrApp::Lidarr => (self.lidarr.primary.as_mut(), &mut self.lidarr.replicas),
+            ArrApp::Chaptarr => (self.chaptarr.primary.as_mut(), &mut self.chaptarr.replicas),
         }
     }
 
@@ -1685,6 +1857,11 @@ impl AppConfig {
         mask_opt(&mut out.sonarr.webhook_secret);
         mask_opt(&mut out.radarr.webhook_secret);
         mask_opt(&mut out.lidarr.webhook_secret);
+        mask_opt(&mut out.chaptarr.webhook_secret);
+        mask_str(&mut out.audiobookshelf.api_token);
+        mask_str(&mut out.kavita.api_key);
+        mask_str(&mut out.shelfmark.api_key);
+        mask_str(&mut out.lazylibrarian.api_key);
         mask_str(&mut out.plex.token);
         mask_opt(&mut out.plex.webhook_secret);
         for n in &mut out.plex.nodes {
@@ -1765,6 +1942,11 @@ impl AppConfig {
         restore_opt(&mut self.sonarr.webhook_secret, &prev.sonarr.webhook_secret);
         restore_opt(&mut self.radarr.webhook_secret, &prev.radarr.webhook_secret);
         restore_opt(&mut self.lidarr.webhook_secret, &prev.lidarr.webhook_secret);
+        restore_opt(&mut self.chaptarr.webhook_secret, &prev.chaptarr.webhook_secret);
+        restore_str(&mut self.audiobookshelf.api_token, &prev.audiobookshelf.api_token);
+        restore_str(&mut self.kavita.api_key, &prev.kavita.api_key);
+        restore_str(&mut self.shelfmark.api_key, &prev.shelfmark.api_key);
+        restore_str(&mut self.lazylibrarian.api_key, &prev.lazylibrarian.api_key);
         restore_str(&mut self.plex.token, &prev.plex.token);
         restore_opt(&mut self.plex.webhook_secret, &prev.plex.webhook_secret);
         for n in &mut self.plex.nodes {

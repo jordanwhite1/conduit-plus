@@ -190,7 +190,7 @@ flowchart LR
         Brain["Pipeline, matching, notices"]
         Care["Unregistered fixes, tracker breaker, space manager"]
     end
-    Fetchers["Fetchers: Transmission, qBittorrent, Deluge, Synapse"]
+    Fetchers["Fetchers: Transmission, qBittorrent, Deluge, Synapse, RDTClient"]
     Queue["Queue folders"]
     You["You: web app, mobile app, bell, chat"]
 
@@ -222,8 +222,12 @@ where the Arr app imports it.
 | **qBittorrent** | Full control over the Web API v2 |
 | **Deluge** | Full control over its Web JSON-RPC |
 | **Synapse** | Full control over gRPC, with a live stream of changes and alerts |
+| **RDTClient** | Debrid fetcher node (qBittorrent-compatible API): adds with Arr categories, shows progress, removes downloads with local files after import or cancellation |
 | **Sonarr, Radarr** | Download client, webhooks, release search, narrow re-searches, adding titles, library copies, live stats |
 | **Lidarr** | Download client, webhooks, library copies, live stats |
+| **Chaptarr** | Download client, webhooks, library copies, live stats, book search, adding books, release search |
+| **Audiobookshelf, Kavita** | Rescan after Chaptarr imports (off by default), connection test/health and library counts |
+| **Shelfmark, LazyLibrarian** | Read-only book tool status/health, queue/library counts, and optional book-server rescans when they add books |
 | **Plex** | Targeted rescans, plays for Trakt, several servers, PIN sign-in |
 | **Trakt** | Watched status from Plex |
 | **Ombi, Overseerr/Jellyseerr, Jellyfin, Bazarr** | Webhooks into the history and notifications |
@@ -264,7 +268,7 @@ To update later: `docker compose pull && docker compose up -d`. For a fixed vers
 Open the web UI at `http://<host>:4242`. The first visit asks you to create the admin account, then a setup guide walks through the rest of the stack, one step at a time:
 
 1. **Name** — what this Conduit is called in the sidebar and browser tab.
-2. **Fetchers** — each Transmission, qBittorrent, Deluge or Synapse daemon.
+2. **Fetchers** — each Transmission, qBittorrent, Deluge, Synapse or RDTClient node.
 3. **Arr apps** — Sonarr, Radarr and Lidarr, with a connection test; a separate library (such as 4K) goes in its own zone.
 4. **Media routing** — queue folders and classification rules, plus the done-hook script generator with install steps for each daemon.
 5. **Plex & Trakt** — link Plex so Conduit can ask it to rescan new items, and optionally Trakt for watched status.

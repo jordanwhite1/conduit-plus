@@ -17,7 +17,7 @@ pub mod setup;
 pub mod torrent_meta;
 
 use crate::auth::AppState;
-use crate::config::{zone_key, AppConfig, ArrApp};
+use crate::config::{zone_key, AppConfig, ArrApp, RetrieverClientType};
 use crate::db::{ArrGrabRecord, Database, DlItem};
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
@@ -74,6 +74,7 @@ impl Instance {
             ArrApp::Sonarr => "series",
             ArrApp::Radarr => "movie",
             ArrApp::Lidarr => "music",
+            ArrApp::Chaptarr => "books",
         }
     }
 }
@@ -184,11 +185,152 @@ pub(crate) async fn place(pool: &crate::fetcher::FetcherPool, fetchers: &[String
 
 async fn send_to_fetcher(pool: &crate::fetcher::FetcherPool, node: &str, item: &DlItem) -> Result<(), String> {
     let client = pool.get_client(node).ok_or_else(|| format!("fetcher '{node}' isn't configured"))?;
-    client
-        .add_torrent(item.magnet.as_deref(), item.torrent_b64.as_deref(), None, item.paused)
+    // Clients with categories (RDTClient) use the Arr instance's category, falling back to that
+    // app's conventional default when the Arr download client left it blank. Clients without
+    // categories ignore this through the trait's default method.
+    let category = item.category.trim();
+    let fallback = ArrApp::from_key(&item.app).map(setup::default_category);
+    let category = if category.is_empty() { fallback.unwrap_or("conduit") } else { category };
+    match client
+        .add_torrent_with_category(item.magnet.as_deref(), item.torrent_b64.as_deref(), None, item.paused, Some(category))
         .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            // RDTClient can insert the torrent and still time out answering the qBittorrent add
+            // call (it waits while contacting the debrid provider). If the hash is on the node
+            // now, the add actually worked; don't hold it and retry a duplicate.
+            if client.client_type() == RetrieverClientType::RdtClient
+                && client.get_torrent_details_by_hash(&item.hash).await.is_ok()
+            {
+                tracing::info!(
+                    "{node} timed out answering the add for '{}', but the torrent is on the node; treating it as added",
+                    item.name
+                );
+                return Ok(());
+            }
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Whether a fetcher is an RDTClient node. RDTClient hands debrid downloads to its own Bezzad
+/// downloader and does not seed, so Conduit removes finished/cancelled downloads from it instead
+/// of letting the seed-based Space Manager purge them.
+pub fn is_rdtclient_node(config: &AppConfig, node: &str) -> bool {
+    config.nodes.get(node).is_some_and(|n| n.client_type == RetrieverClientType::RdtClient)
+}
+
+async fn try_remove_from_rdtclient(
+    config: &AppConfig,
+    pool: &crate::fetcher::FetcherPool,
+    db: &Database,
+    item: &DlItem,
+    why: &str,
+    log_failure: bool,
+) -> bool {
+    let Some(node) = item.node.as_deref() else { return true };
+    if !is_rdtclient_node(config, node) {
+        return true;
+    }
+    let Some(client) = pool.get_client(node) else {
+        if log_failure {
+            let _ = db.log_event("dlclient", "warn", &format!("Couldn't clean up '{}': fetcher '{}' isn't available", item.name, node), None);
+        }
+        return false;
+    };
+    let id = match client.get_torrent_details_by_hash(&item.hash).await {
+        Ok(t) => t.id,
+        Err(e) => {
+            let text = e.to_string();
+            if text.contains("not found") {
+                return true;
+            }
+            if log_failure {
+                let _ = db.log_event("dlclient", "warn", &format!("Couldn't clean up '{}' on {}: {e}", item.name, node), None);
+            }
+            return false;
+        }
+    };
+    match client.remove_torrents(&[id], true).await {
+        Ok(()) => {
+            let _ = db.log_event("dlclient", "info", &format!("Removed '{}' from {} with its files ({why})", item.name, node), None);
+            true
+        }
+        Err(e) => {
+            if log_failure {
+                let _ = db.log_event("dlclient", "warn", &format!("Couldn't remove '{}' from {}: {e}", item.name, node), None);
+            }
+            false
+        }
+    }
+}
+
+/// Removes a download and its local files from its RDTClient node. Safe to call when the torrent
+/// is already gone. Returns whether there was nothing left to remove (or it was removed).
+pub async fn remove_from_rdtclient(
+    config: &AppConfig,
+    pool: &crate::fetcher::FetcherPool,
+    db: &Database,
+    item: &DlItem,
+    why: &str,
+) -> bool {
+    try_remove_from_rdtclient(config, pool, db, item, why, true).await
+}
+
+/// Delays before each cleanup attempt. The first is immediate; later ones cover a node that was
+/// briefly offline or whose session expired when the download was imported/cancelled.
+const RDT_CLEANUP_DELAYS_SECS: &[u64] = &[0, 15, 60, 180];
+
+/// Removes a download from RDTClient with retries in the background.
+pub async fn cleanup_rdtclient_with_retries(
+    config: AppConfig,
+    pool: std::sync::Arc<crate::fetcher::FetcherPool>,
+    db: Database,
+    item: DlItem,
+    why: &'static str,
+) {
+    for (attempt, delay) in RDT_CLEANUP_DELAYS_SECS.iter().enumerate() {
+        if *delay > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(*delay)).await;
+        }
+        let last = attempt + 1 == RDT_CLEANUP_DELAYS_SECS.len();
+        if try_remove_from_rdtclient(&config, &pool, &db, &item, why, last).await {
+            return;
+        }
+        if last {
+            let _ = db.log_event(
+                "dlclient",
+                "warn",
+                &format!("Gave up cleaning up '{}' on RDTClient after {} attempts", item.name, attempt + 1),
+                None,
+            );
+        }
+    }
+}
+
+/// Schedules RDTClient cleanup with retries when the config is already at hand.
+pub fn spawn_rdtclient_cleanup_with(
+    config: AppConfig,
+    pool: std::sync::Arc<crate::fetcher::FetcherPool>,
+    db: Database,
+    item: DlItem,
+    why: &'static str,
+) {
+    tokio::spawn(async move {
+        cleanup_rdtclient_with_retries(config, pool, db, item, why).await;
+    });
+}
+
+/// Runs RDTClient cleanup off the request/engine path.
+pub fn spawn_rdtclient_cleanup(state: &AppState, item: DlItem, why: &'static str) {
+    let config_mgr = state.config.clone();
+    let pool = state.fetcher_pool.clone();
+    let db = state.db.clone();
+    tokio::spawn(async move {
+        let config = (*config_mgr.get().await).clone();
+        cleanup_rdtclient_with_retries(config, pool, db, item, why).await;
+    });
 }
 
 /// How a release was sent to Conduit.
@@ -316,6 +458,8 @@ pub(crate) fn add_grab(db: &Database, inst: &Instance, item: &DlItem) {
         updated_at: now,
         artist_id: None,
         album_id: None,
+        author_id: None,
+        book_id: None,
         zone_id: inst.zone.clone(),
     };
     let _ = db.save_arr_grab(&record);
@@ -411,7 +555,15 @@ pub fn on_arr_event(state: &AppState, event_type: &str, payload: &serde_json::Va
             }
         }
     } else if event_type.eq_ignore_ascii_case("Download") || event_type.eq_ignore_ascii_case("AlbumDownload") {
+        let was_imported = state.db.dl_get(id).ok().flatten().is_some_and(|i| i.status == "imported");
         on_imported(&state.db, id);
+        if !was_imported {
+            if let Ok(Some(item)) = state.db.dl_get(id) {
+                if item.status == "imported" {
+                    spawn_rdtclient_cleanup(state, item, "imported");
+                }
+            }
+        }
     } else if event_type.eq_ignore_ascii_case("ManualInteractionRequired") {
         on_manual_interaction(state, id);
     }
@@ -465,10 +617,13 @@ pub struct HistoryRecord {
     pub movie_id: Option<i64>,
     pub episode_id: Option<i64>,
     pub track_id: Option<i64>,
+    pub book_id: Option<i64>,
     pub data: HistoryData,
     pub movie: Option<HistoryOwner>,
     pub series: Option<HistoryOwner>,
     pub artist: Option<HistoryOwner>,
+    pub author: Option<HistoryOwner>,
+    pub book: Option<HistoryOwner>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -491,6 +646,7 @@ pub async fn history_since(config: &AppConfig, inst: &Instance, from: DateTime<U
         ArrApp::Radarr => "includeMovie",
         ArrApp::Sonarr => "includeSeries",
         ArrApp::Lidarr => "includeArtist",
+        ArrApp::Chaptarr => "includeAuthor",
     };
     let get = |event: u8, include: String| {
         let url = format!("{base}/history/since?date={}&eventType={event}{include}", from.format("%Y-%m-%dT%H:%M:%SZ"));
@@ -510,6 +666,9 @@ pub async fn history_since(config: &AppConfig, inst: &Instance, from: DateTime<U
 
 /// One movie or series, as the Arr app has it now.
 pub(crate) async fn library_entry(config: &AppConfig, inst: &Instance, id: i64) -> Option<intake::LibraryItem> {
+    if !matches!(inst.app, ArrApp::Sonarr | ArrApp::Radarr) {
+        return None;
+    }
     let (base, key) = arr_for(config, inst.app, inst.zone.as_deref())?;
     let kind = if inst.app == ArrApp::Sonarr { "series" } else { "movie" };
     let v = arr_get(crate::api::shared_http_client(), &base, &key, &format!("/{kind}/{id}")).await.ok()?;
@@ -622,6 +781,9 @@ fn download_import(config: &AppConfig, db: &Database, hash: &str) -> Result<Down
     let app = ArrApp::from_key(&item.app).ok_or("unknown app")?;
     if app == ArrApp::Lidarr {
         return Err("Lidarr imports have to be finished in Lidarr's Activity → Queue".into());
+    }
+    if app == ArrApp::Chaptarr {
+        return Err("Chaptarr imports have to be finished in Chaptarr's Activity → Queue".into());
     }
     let grab = db
         .find_arr_grab_by_hash_or_name(hash, "")
@@ -836,6 +998,9 @@ struct CheckedFiles {
 /// Lists the files and has the Arr app check them as `target`. Changes nothing.
 async fn check_files(base: &str, key: &str, app: ArrApp, source: &Source, target: &ImportTarget, what: &str) -> Result<CheckedFiles, String> {
     let label = app.label();
+    if matches!(app, ArrApp::Lidarr | ArrApp::Chaptarr) {
+        return Err(format!("{label} imports have to be finished in {label}"));
+    }
     let client = crate::api::shared_http_client();
 
     // Asked by download id alone: with a movie or series id as well, the Arr apps list nothing.
@@ -926,6 +1091,7 @@ async fn check_files(base: &str, key: &str, app: ArrApp, source: &Source, target
             }
         }
         ArrApp::Lidarr => return Err("Lidarr imports have to be finished in Lidarr".into()),
+        ArrApp::Chaptarr => return Err("Chaptarr imports have to be finished in Chaptarr".into()),
     }
     if entries.is_empty() {
         return Err(if problems.is_empty() { "nothing to import".into() } else { problems.join("; ") });

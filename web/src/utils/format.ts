@@ -16,5 +16,6 @@ export function tmdbUrl(tmdbId: number | string, itemType?: string | null): stri
 export function arrAppLabel(itemType?: string | null): string {
   if (itemType === 'series' || itemType === 'tv') return 'Sonarr';
   if (itemType === 'music') return 'Lidarr';
+  if (itemType === 'books' || itemType === 'book') return 'Chaptarr';
   return 'Radarr';
 }

@@ -23,6 +23,10 @@ pub use fetcher_deluge::{DelugeClient, DelugeDriverFactory};
 #[allow(unused_imports)]
 pub use fetcher_synapse::{SynapseClient, SynapseDriverFactory};
 
+#[cfg(feature = "rdtclient")]
+#[allow(unused_imports)]
+pub use fetcher_rdtclient::{RdtClient, RdtClientDriverFactory};
+
 use crate::config::{FetcherNodeConfig, RetrieverClientType};
 use std::sync::Arc;
 
@@ -183,6 +187,17 @@ pub fn default_registry() -> &'static fetcher_core::registry::FetcherRegistry {
         reg.register(Box::new(FnDriverFactory {
             kind: RetrieverClientType::Synapse,
             ctor: |cfg| Arc::new(DisabledClientAdapter::new(cfg, "synapse")) as Arc<dyn TorrentClientTrait>,
+        }));
+
+        #[cfg(feature = "rdtclient")]
+        reg.register(Box::new(FnDriverFactory {
+            kind: RetrieverClientType::RdtClient,
+            ctor: |cfg| Arc::new(RdtClient::new(cfg)) as Arc<dyn TorrentClientTrait>,
+        }));
+        #[cfg(not(feature = "rdtclient"))]
+        reg.register(Box::new(FnDriverFactory {
+            kind: RetrieverClientType::RdtClient,
+            ctor: |cfg| Arc::new(DisabledClientAdapter::new(cfg, "rdtclient")) as Arc<dyn TorrentClientTrait>,
         }));
 
         reg

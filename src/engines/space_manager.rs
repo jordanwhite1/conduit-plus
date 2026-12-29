@@ -3,7 +3,7 @@
 //!
 //! Nodes that sit on the same storage are handled as one pool, so a single shortfall leads to
 //! one purge rather than one per daemon.
-use crate::config::{AppConfig, ConfigManager};
+use crate::config::{AppConfig, ConfigManager, RetrieverClientType};
 use crate::db::Database;
 use crate::engines::registry::{heartbeat_sleep, TaskHandle};
 use crate::fetcher::{DiskSpace, FetcherPool, TorrentStatus, UnifiedTorrent};
@@ -147,7 +147,9 @@ fn plan_purge(candidates: Vec<Candidate>, needed: i64, max_purges: usize) -> Vec
 }
 
 async fn measure_nodes(config: &AppConfig, pool: &FetcherPool) -> Vec<NodeSpace> {
-    let checks = config.nodes.iter().filter(|(_, cfg)| cfg.enabled).filter_map(|(node, _)| {
+    // RDTClient hands downloads to debrid services and does not seed: its files are removed
+    // after import/cancellation by the download client itself, never by seed-based purging.
+    let checks = config.nodes.iter().filter(|(_, cfg)| cfg.enabled && cfg.client_type != RetrieverClientType::RdtClient).filter_map(|(node, _)| {
         let client = pool.get_client(node)?;
         // Measure the download mount itself. A node with no torrents has nothing to purge.
         let path = pool.get_first_download_dir(node)?;
@@ -170,7 +172,7 @@ async fn check_storage(group: &[NodeSpace], config: &AppConfig, pool: &FetcherPo
     let settings = &config.space_manager;
     let purgeable: Vec<_> = group
         .iter()
-        .filter_map(|s| config.nodes.get(&s.node).filter(|c| c.auto_purge_enabled).map(|c| (s, c)))
+        .filter_map(|s| config.nodes.get(&s.node).filter(|c| c.auto_purge_enabled && c.client_type != RetrieverClientType::RdtClient).map(|c| (s, c)))
         .collect();
     let Some(min_space_gb) = purgeable
         .iter()

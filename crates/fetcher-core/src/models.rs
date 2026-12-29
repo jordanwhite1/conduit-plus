@@ -77,6 +77,21 @@ impl NodeCapabilities {
                 test_port: false,
                 ..all
             },
+            RetrieverClientType::RdtClient => Self {
+                queue_move: false,
+                sequential_download: false,
+                reannounce: false,
+                replace_trackers: false,
+                blocklist_update: false,
+                rename_path: false,
+                test_port: false,
+                turtle_mode: false,
+                super_seeding: false,
+                first_last_piece_priority: false,
+                torrent_metadata: false,
+                torrent_export: false,
+                ..all
+            },
         }
     }
 }

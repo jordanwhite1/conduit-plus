@@ -106,6 +106,8 @@ async fn test_four_tier_classification_pipeline() {
         movie_id: None,
         artist_id: None,
         album_id: None,
+        author_id: None,
+        book_id: None,
         zone_id: None,
         season_number: Some(2),
         episode_numbers: Some("[1]".to_string()),

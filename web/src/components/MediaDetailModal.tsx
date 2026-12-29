@@ -88,6 +88,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
 
   const isMovie = item.item_type === 'movie';
   const isMusic = item.item_type === 'music';
+  const isBook = item.item_type === 'books' || item.item_type === 'book';
   const displayTitle = item.title || item.release_title;
 
   const formatSize = (bytes?: number) => {
@@ -145,12 +146,14 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
       if (item.movie_id) params.set('movie_id', String(item.movie_id));
       if (item.series_id) params.set('series_id', String(item.series_id));
       if (item.album_id) params.set('album_id', String(item.album_id));
+      if (item.book_id) params.set('book_id', String(item.book_id));
+      if (item.author_id) params.set('author_id', String(item.author_id));
       // TMDB/TVDB IDs are the same in every Radarr/Sonarr; the server prefers them.
       if (item.tmdb_id) params.set('tmdb_id', String(item.tmdb_id));
       if (item.tvdb_id) params.set('tvdb_id', String(item.tvdb_id));
       if (item.title) params.set('title', item.title);
       if (item.zone_id) params.set('zone_id', item.zone_id);
-      if (!isMovie && !isMusic) {
+      if (!isMovie && !isMusic && !isBook) {
         const episodeIds = parseEpisodeIds(item.episode_ids);
         const seasonToSearch = season ?? item.season_number;
         if (season === undefined && episodeIds.length === 1) {
@@ -227,17 +230,17 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                 />
                 <span
                   className={`absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider shadow-md ${
-                    isMovie ? 'bg-indigo-600 text-white' : isMusic ? 'bg-emerald-600 text-white' : 'bg-blue-600 text-white'
+                    isMovie ? 'bg-indigo-600 text-white' : isMusic ? 'bg-emerald-600 text-white' : isBook ? 'bg-rose-600 text-white' : 'bg-blue-600 text-white'
                   }`}
                 >
-                  {isMovie ? 'Movie' : isMusic ? 'Music' : 'TV'}
+                  {isMovie ? 'Movie' : isMusic ? 'Music' : isBook ? 'Book' : 'TV'}
                 </span>
               </div>
 
               {/* Title & Media Metadata */}
               <div className="flex-1 min-w-0 space-y-2">
                 <div className="flex items-center space-x-2 flex-wrap gap-y-1.5">
-                  {!isMusic && (
+                  {!isMusic && !isBook && (
                     <button type="button" onClick={() => { onClose(); openTitle({ grab: item.id }); }} className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-600 text-white hover:bg-sky-500">
                       Title page
                     </button>
@@ -249,11 +252,13 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                   <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
                     isMusic
                       ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : isBook
+                      ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
                       : isMovie
                       ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
                       : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
                   }`}>
-                    {isMusic ? 'LIDARR' : isMovie ? 'RADARR' : 'SONARR'}
+                    {isMusic ? 'LIDARR' : isBook ? 'CHAPTARR' : isMovie ? 'RADARR' : 'SONARR'}
                   </span>
                   {item.quality && (
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -552,7 +557,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                   </span>
                   <div className="text-xs font-bold text-amber-300">Intake Scent Captured ({item.event_type})</div>
                   <div className="text-xs text-slate-400 mt-0.5">
-                    Grabbed from {item.indexer || 'Indexer'} by {isMusic ? 'Lidarr' : isMovie ? 'Radarr' : 'Sonarr'} client.
+                    Grabbed from {item.indexer || 'Indexer'} by {isMusic ? 'Lidarr' : isBook ? 'Chaptarr' : isMovie ? 'Radarr' : 'Sonarr'} client.
                   </div>
                   <div className="text-[10px] font-mono text-slate-500 mt-1">
                     {new Date(item.created_at).toLocaleString()}
@@ -620,7 +625,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-slate-200">Interactive Indexer Release Picker</h3>
-                  <p className="text-xs text-slate-400">Directly query Sonarr/Radarr indexers and pick a specific release without leaving Conduit.</p>
+                  <p className="text-xs text-slate-400">Directly query Sonarr/Radarr/Lidarr/Chaptarr indexers and pick a specific release without leaving Conduit.</p>
                 </div>
                 <button
                   type="button"
@@ -643,7 +648,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
               {loadingReleases && (
                 <div className="flex flex-col items-center justify-center py-12 space-y-2 text-slate-400">
                   <Loader2 className="w-6 h-6 animate-spin text-brand-400" />
-                  <span className="text-xs">Querying connected indexers via {isMovie ? 'Radarr' : isMusic ? 'Lidarr' : 'Sonarr'}...</span>
+                  <span className="text-xs">Querying connected indexers via {isBook ? 'Chaptarr' : isMovie ? 'Radarr' : isMusic ? 'Lidarr' : 'Sonarr'}...</span>
                 </div>
               )}
 

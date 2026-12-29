@@ -40,6 +40,8 @@ pub struct Match {
     pub episode_numbers: Vec<i64>,
     pub artist_id: Option<i64>,
     pub album_id: Option<i64>,
+    pub author_id: Option<i64>,
+    pub book_id: Option<i64>,
     pub tmdb_id: Option<i64>,
     pub tvdb_id: Option<i64>,
     pub poster_url: Option<String>,
@@ -116,6 +118,19 @@ fn parse_match(app: ArrApp, v: &serde_json::Value) -> Option<Match> {
             let album = v["albums"].as_array()?.first()?;
             Some(Match { artist_id: Some(id(a)?), album_id: Some(id(album)?), title: title(album), ..Default::default() })
         }
+        ArrApp::Chaptarr => {
+            let a = v.get("author")?;
+            let book = v["books"].as_array().and_then(|b| b.first()).or_else(|| v.get("book"))?;
+            let year = book["releaseDate"].as_str().or_else(|| a["releaseDate"].as_str()).and_then(|d| d.chars().take(4).collect::<String>().parse::<i64>().ok());
+            Some(Match {
+                author_id: id(a),
+                book_id: id(book),
+                title: title(book),
+                year,
+                poster_url: poster(book).or_else(|| poster(a)),
+                ..Default::default()
+            })
+        }
     }
 }
 
@@ -140,6 +155,8 @@ pub fn record_match(db: &Database, inst: &Instance, item: &DlItem, m: &Match) {
     g.episode_numbers = list(&m.episode_numbers);
     g.artist_id = m.artist_id;
     g.album_id = m.album_id;
+    g.author_id = m.author_id;
+    g.book_id = m.book_id;
     if !m.title.is_empty() {
         g.title = Some(m.title.clone());
     }
@@ -165,6 +182,10 @@ fn follow(db: &Database, inst: &Instance, item: &DlItem, m: &Match) {
         ArrApp::Lidarr => {
             p["artist"] = serde_json::json!({"id": m.artist_id, "name": ""});
             p["albums"] = serde_json::json!([{"id": m.album_id, "title": m.title}]);
+        }
+        ArrApp::Chaptarr => {
+            p["author"] = serde_json::json!({"id": m.author_id, "authorName": "", "name": ""});
+            p["book"] = serde_json::json!({"id": m.book_id, "title": m.title});
         }
     }
     crate::engines::grab_watch::on_arr_event(db, inst.app, inst.zone.as_deref(), "Grab", &p);
@@ -567,6 +588,7 @@ pub(crate) async fn library(config: &AppConfig, inst: &Instance) -> Result<Arc<V
                 ArrApp::Radarr => "/movie",
                 ArrApp::Sonarr => "/series",
                 ArrApp::Lidarr => return Err("Music has to be matched in Lidarr".into()),
+                ArrApp::Chaptarr => return Err("Books have to be matched in Chaptarr".into()),
             };
             let res = crate::api::shared_http_client().get(format!("{base}{path}")).header("X-Api-Key", key).send().await.map_err(|e| crate::net::error_text(&e))?;
             if !res.status().is_success() {
@@ -603,8 +625,17 @@ fn simple(s: &str) -> String {
 /// A title the Arr app can add, from its own catalog search.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CatalogItem {
-    /// TMDB id for a movie, TVDB id for a show.
+    /// TMDB id for a movie, TVDB id for a show. 0 for a book.
     pub catalog_id: i64,
+    /// Chaptarr only: the book's provider key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_key: Option<String>,
+    /// Chaptarr only: the author's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Chaptarr only: `audiobook` or `ebook`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
     pub title: String,
     pub year: Option<i64>,
     pub overview: Option<String>,
@@ -626,6 +657,11 @@ pub struct Catalog {
     /// What most of the library uses.
     pub default_profile: Option<i64>,
     pub default_root: Option<String>,
+    /// Chaptarr only: metadata profiles (a book must choose one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metadata_profiles: Vec<QualityProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_metadata_profile: Option<i64>,
 }
 
 fn catalog_id(app: ArrApp, v: &serde_json::Value) -> Option<i64> {
@@ -645,6 +681,7 @@ pub async fn search_catalog(config: &AppConfig, inst: &Instance, q: &str) -> Res
         ArrApp::Radarr => "/movie/lookup",
         ArrApp::Sonarr => "/series/lookup",
         ArrApp::Lidarr => return Err("Music has to be added in Lidarr".into()),
+        ArrApp::Chaptarr => "/book/lookup",
     };
     let client = crate::api::shared_http_client();
     let lookup = format!("{path}?term={}", urlencoding::encode(q.trim()));
@@ -655,18 +692,63 @@ pub async fn search_catalog(config: &AppConfig, inst: &Instance, q: &str) -> Res
         .flatten()
         .filter(|v| v["id"].as_i64().unwrap_or(0) == 0)
         .filter_map(|v| {
-            Some(CatalogItem {
-                catalog_id: catalog_id(inst.app, v)?,
-                title: v["title"].as_str()?.to_string(),
-                year: v["year"].as_i64().filter(|y| *y > 0),
-                overview: v["overview"].as_str().filter(|o| !o.is_empty()).map(str::to_string),
-                poster_url: poster(v),
-            })
+            if inst.app == ArrApp::Chaptarr {
+                Some(CatalogItem {
+                    catalog_id: 0,
+                    catalog_key: crate::api::search_routes::book_catalog_key(v),
+                    author: book_author(v),
+                    media_type: book_media_type(v),
+                    title: v["title"].as_str()?.to_string(),
+                    year: book_year(v),
+                    overview: v["overview"].as_str().filter(|o| !o.is_empty()).map(str::to_string),
+                    poster_url: crate::api::arr_routes::extract_poster_url(Some(v)).or_else(|| poster(v)),
+                })
+            } else {
+                Some(CatalogItem {
+                    catalog_id: catalog_id(inst.app, v)?,
+                    catalog_key: None,
+                    author: None,
+                    media_type: None,
+                    title: v["title"].as_str()?.to_string(),
+                    year: v["year"].as_i64().filter(|y| *y > 0),
+                    overview: v["overview"].as_str().filter(|o| !o.is_empty()).map(str::to_string),
+                    poster_url: poster(v),
+                })
+            }
         })
-        .take(8)
+        .take(16)
         .collect();
-    let AddChoices { profiles, root_folders, default_profile, default_root } = choices?;
-    Ok(Catalog { items, profiles, root_folders, default_profile, default_root })
+    let AddChoices { profiles, root_folders, default_profile, default_root, metadata_profiles, default_metadata_profile } = choices?;
+    Ok(Catalog { items, profiles, root_folders, default_profile, default_root, metadata_profiles, default_metadata_profile })
+}
+
+fn book_author(v: &serde_json::Value) -> Option<String> {
+    v.pointer("/author/authorName")
+        .and_then(|s| s.as_str())
+        .or_else(|| v.pointer("/author/name").and_then(|s| s.as_str()))
+        .or_else(|| v.get("authorTitle").and_then(|s| s.as_str()))
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
+fn book_media_type(v: &serde_json::Value) -> Option<String> {
+    let raw = v.get("mediaType")?;
+    let s = raw.as_str().map(str::to_string).or_else(|| raw.as_i64().map(|n| match n { 0 => "audiobook".into(), 1 => "ebook".into(), o => o.to_string() }))?;
+    let lower = s.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "audiobook" | "audio" => Some("audiobook".to_string()),
+        "ebook" | "e-book" | "book" | "epub" => Some("ebook".to_string()),
+        _ if lower.is_empty() => None,
+        _ => Some(lower),
+    }
+}
+
+fn book_year(v: &serde_json::Value) -> Option<i64> {
+    v.get("releaseDate")
+        .or_else(|| v.pointer("/author/releaseDate"))
+        .and_then(|d| d.as_str())
+        .and_then(|d| d.chars().take(4).collect::<String>().parse::<i64>().ok())
+        .or_else(|| v.get("year").and_then(|y| y.as_i64()))
 }
 
 /// What a title can be added with.
@@ -677,21 +759,34 @@ pub struct AddChoices {
     /// What most of the library uses.
     pub default_profile: Option<i64>,
     pub default_root: Option<String>,
+    /// Chaptarr only: metadata profiles (a book must choose one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metadata_profiles: Vec<QualityProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_metadata_profile: Option<i64>,
 }
 
 async fn add_choices(config: &AppConfig, inst: &Instance) -> Result<AddChoices, String> {
     let (base, key) = arr_for(config, inst.app, inst.zone.as_deref()).ok_or("That instance isn't configured")?;
     let client = crate::api::shared_http_client();
-    let (profiles, roots, library) =
-        tokio::join!(arr_get(client, &base, &key, "/qualityprofile"), arr_get(client, &base, &key, "/rootfolder"), library(config, inst));
+    let wants_metadata = inst.app == ArrApp::Chaptarr;
+    let (profiles, roots, library, metadata) = tokio::join!(
+        arr_get(client, &base, &key, "/qualityprofile"),
+        arr_get(client, &base, &key, "/rootfolder"),
+        library(config, inst),
+        async { if wants_metadata { arr_get(client, &base, &key, "/metadataprofile").await.ok() } else { None } }
+    );
     let profiles: Vec<QualityProfile> =
         profiles?.as_array().into_iter().flatten().filter_map(|p| Some(QualityProfile { id: p["id"].as_i64()?, name: p["name"].as_str()?.to_string() })).collect();
     let root_folders: Vec<String> = roots?.as_array().into_iter().flatten().filter_map(|r| r["path"].as_str().map(str::to_string)).collect();
+    let metadata_profiles: Vec<QualityProfile> =
+        metadata.as_ref().and_then(|m| m.as_array()).into_iter().flatten().filter_map(|p| Some(QualityProfile { id: p["id"].as_i64()?, name: p["name"].as_str()?.to_string() })).collect();
     let library = library.unwrap_or_default();
     let default_profile = most_common(library.iter().filter_map(|i| i.quality_profile_id).filter(|id| profiles.iter().any(|p| p.id == *id))).or(profiles.first().map(|p| p.id));
     let default_root =
         most_common(library.iter().filter_map(|i| i.path.as_deref()).filter_map(|p| root_folders.iter().filter(|r| p.starts_with(r.as_str())).max_by_key(|r| r.len()))).or(root_folders.first()).cloned();
-    Ok(AddChoices { profiles, root_folders, default_profile, default_root })
+    let default_metadata_profile = metadata_profiles.first().map(|p| p.id);
+    Ok(AddChoices { profiles, root_folders, default_profile, default_root, metadata_profiles, default_metadata_profile })
 }
 
 /// One Radarr or Sonarr a title could be added to.
@@ -714,6 +809,7 @@ pub async fn add_targets(config: &AppConfig, app: ArrApp, id: i64) -> Result<Vec
         ArrApp::Radarr => format!("/movie?tmdbId={id}"),
         ArrApp::Sonarr => format!("/series?tvdbId={id}"),
         ArrApp::Lidarr => return Err("Music has to be added in Lidarr".into()),
+        ArrApp::Chaptarr => return Err("Books have to be added in Chaptarr".into()),
     };
     let asks = config.arr_instances(app).into_iter().map(|i| {
         let (inst, path) = (Instance { app, zone: i.zone_id() }, path.as_str());
@@ -735,11 +831,56 @@ pub async fn add_targets(config: &AppConfig, app: ArrApp, id: i64) -> Result<Vec
     Ok(futures_util::future::join_all(asks).await)
 }
 
+/// Every Chaptarr, whether it has the book, and what to add it with.
+pub async fn add_targets_books(config: &AppConfig, key: &str, media_type: Option<&str>) -> Result<Vec<AddTarget>, String> {
+    let asks = config.arr_instances(ArrApp::Chaptarr).into_iter().map(|i| {
+        let key = key.trim().to_string();
+        let media_type = media_type.map(str::to_string);
+        async move {
+            let inst = Instance { app: ArrApp::Chaptarr, zone: i.zone_id() };
+            let ask = async {
+                let (base, api_key) = arr_for(config, ArrApp::Chaptarr, inst.zone.as_deref()).ok_or("That instance isn't configured")?;
+                let client = crate::api::shared_http_client();
+                let lookup = format!("/book/lookup?term={}", urlencoding::encode(&key));
+                let (found, choices) = tokio::join!(arr_get(client, &base, &api_key, &lookup), add_choices(config, &inst));
+                let found = found?;
+                let list: Vec<serde_json::Value> = match found {
+                    serde_json::Value::Array(a) => a,
+                    other => other.get("records").and_then(|r| r.as_array()).cloned().unwrap_or_default(),
+                };
+                let has = list.iter().any(|v| {
+                    v["id"].as_i64().unwrap_or(0) > 0
+                        && crate::api::search_routes::book_catalog_key(v).as_deref() == Some(key.as_str())
+                        && media_type.as_deref().is_none_or(|mt| book_media_type(v).as_deref() == Some(mt))
+                });
+                Ok::<_, String>((has, choices?))
+            };
+            let answer = tokio::time::timeout(std::time::Duration::from_secs(20), ask).await.unwrap_or_else(|_| Err("It didn't answer in time".into()));
+            let ((in_library, choices), problem) = match answer {
+                Ok(a) => (a, None),
+                Err(e) => (Default::default(), Some(e)),
+            };
+            AddTarget { instance: inst.label(config), zone_id: inst.zone, in_library, problem, choices }
+        }
+    });
+    Ok(futures_util::future::join_all(asks).await)
+}
+
 /// A title to add to the Arr app's library.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct NewTitle {
-    /// TMDB id for a movie, TVDB id for a show.
+    /// TMDB id for a movie, TVDB id for a show. 0 for a book.
+    #[serde(default)]
     pub catalog_id: i64,
+    /// Chaptarr: the book's provider key.
+    #[serde(default)]
+    pub catalog_key: Option<String>,
+    /// Chaptarr: `audiobook` or `ebook`.
+    #[serde(default)]
+    pub media_type: Option<String>,
+    /// Chaptarr: the metadata profile to use.
+    #[serde(default)]
+    pub metadata_profile_id: Option<i64>,
     pub quality_profile_id: i64,
     pub root_folder: String,
 }
@@ -794,12 +935,32 @@ pub async fn add_from_search(config: &AppConfig, req: &AddTitle) -> Result<Strin
         return Err(format!("{} is already in {label}", added.title));
     }
     // Future episodes haven't aired, so there's nothing to look for yet.
-    let searching = req.how.search && (app == ArrApp::Radarr || req.how.episodes != Episodes::Future);
+    let searching = req.how.search && (app == ArrApp::Radarr || app == ArrApp::Chaptarr || req.how.episodes != Episodes::Future);
     Ok(format!("Added {} to {label}{}", added.title, if searching { ", which is looking for it now" } else { "" }))
 }
 
 /// The Arr app's add request.
 fn add_body(app: ArrApp, found: serde_json::Value, new: &NewTitle, how: AddHow) -> serde_json::Value {
+    if app == ArrApp::Chaptarr {
+        let media_type = new.media_type.as_deref().map(|m| m.to_ascii_lowercase()).or_else(|| book_media_type(&found)).unwrap_or_else(|| "ebook".to_string());
+        let mut body = crate::engines::arr_sync::prepare_item(app, found, &new.root_folder, new.quality_profile_id, new.metadata_profile_id);
+        body["monitored"] = true.into();
+        body["anyEditionOk"] = true.into();
+        body["mediaType"] = serde_json::json!(media_type);
+        let (mon_key, root_key, qp_key, mp_key) = if media_type == "audiobook" {
+            ("audiobookMonitored", "audiobookRootFolderPath", "audiobookQualityProfileId", "audiobookMetadataProfileId")
+        } else {
+            ("ebookMonitored", "ebookRootFolderPath", "ebookQualityProfileId", "ebookMetadataProfileId")
+        };
+        body[mon_key] = true.into();
+        body[root_key] = serde_json::json!(new.root_folder);
+        body[qp_key] = serde_json::json!(new.quality_profile_id);
+        if let Some(mp) = new.metadata_profile_id {
+            body[mp_key] = serde_json::json!(mp);
+        }
+        body["addOptions"] = serde_json::json!({ "searchForNewBook": how.search });
+        return body;
+    }
     let mut body = crate::engines::arr_sync::prepare_item(app, found, &new.root_folder, new.quality_profile_id, None);
     body["monitored"] = true.into();
     if app == ArrApp::Sonarr {
@@ -836,9 +997,29 @@ async fn add_title(config: &AppConfig, inst: &Instance, new: &NewTitle, how: Add
         ArrApp::Radarr => (format!("/movie/lookup?term=tmdb:{}", new.catalog_id), "/movie"),
         ArrApp::Sonarr => (format!("/series/lookup?term=tvdb:{}", new.catalog_id), "/series"),
         ArrApp::Lidarr => return Err("Music has to be added in Lidarr".into()),
+        ArrApp::Chaptarr => {
+            let book_key = new.catalog_key.as_deref().map(str::trim).filter(|k| !k.is_empty()).ok_or("A book key is needed")?;
+            (format!("/book/lookup?term={}", urlencoding::encode(book_key)), "/book")
+        }
     };
     let found = arr_get(client, &base, &key, &find).await?;
-    let found = found.as_array().into_iter().flatten().find(|v| catalog_id(inst.app, v) == Some(new.catalog_id)).cloned().ok_or_else(|| format!("{label} couldn't find that title again"))?;
+    let list: Vec<serde_json::Value> = match found {
+        serde_json::Value::Array(a) => a,
+        other => other.get("records").and_then(|r| r.as_array()).cloned().unwrap_or_default(),
+    };
+    let found = if inst.app == ArrApp::Chaptarr {
+        let book_key = new.catalog_key.as_deref().unwrap_or("").trim();
+        let want_type = new.media_type.as_deref().map(|m| m.to_ascii_lowercase());
+        list.into_iter()
+            .find(|v| {
+                crate::api::search_routes::book_catalog_key(v).as_deref() == Some(book_key)
+                    && want_type.as_deref().is_none_or(|mt| book_media_type(v).as_deref() == Some(mt))
+            })
+            .or_else(|| None)
+    } else {
+        list.into_iter().find(|v| catalog_id(inst.app, v) == Some(new.catalog_id))
+    }
+    .ok_or_else(|| format!("{label} couldn't find that title again"))?;
     let title = found["title"].as_str().unwrap_or("it").to_string();
     if let Some(id) = found["id"].as_i64().filter(|i| *i > 0) {
         return Ok(InLibrary { id, title, is_new: false });
@@ -955,6 +1136,7 @@ pub async fn picked(config: &AppConfig, pick: &Pick, name: &str) -> Result<(Inst
             Ok((inst, m))
         }
         ArrApp::Lidarr => Err("Music has to be matched in Lidarr".into()),
+        ArrApp::Chaptarr => Err("Books have to be matched in Chaptarr".into()),
     }
 }
 
@@ -1026,7 +1208,7 @@ mod tests {
 
     #[test]
     fn a_picked_download_adds_its_title_without_a_search() {
-        let new = NewTitle { catalog_id: 5, quality_profile_id: 4, root_folder: "/movies".into() };
+        let new = NewTitle { catalog_id: 5, catalog_key: None, media_type: None, metadata_profile_id: None, quality_profile_id: 4, root_folder: "/movies".into() };
         let b = add_body(ArrApp::Radarr, json!({"id": 0, "title": "Barkfast Club", "tmdbId": 5, "folder": "x"}), &new, AddHow::default());
         assert_eq!((b["addOptions"]["searchForMovie"].as_bool(), b["qualityProfileId"].as_i64(), b["rootFolderPath"].as_str()), (Some(false), Some(4), Some("/movies")));
         assert!(b.get("id").is_none() && b.get("folder").is_none());

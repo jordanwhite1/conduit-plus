@@ -78,7 +78,7 @@ export interface UnifiedTorrent {
 
 export interface NodeStats {
   node: string;
-  client_type?: 'transmission' | 'qbittorrent' | 'deluge' | 'synapse';
+  client_type?: 'transmission' | 'qbittorrent' | 'deluge' | 'synapse' | 'rdtclient';
   connected: boolean;
   latency_ms: number;
   free_space_bytes: number;
@@ -256,6 +256,8 @@ export interface ArrGrabRecord {
   movie_id?: number;
   artist_id?: number;
   album_id?: number;
+  author_id?: number;
+  book_id?: number;
   season_number?: number;
   episode_numbers?: string;
   episode_ids?: string;
@@ -346,6 +348,20 @@ export interface LidarrLiveStats {
   disk_total_bytes?: number;
 }
 
+export interface ChaptarrLiveStats {
+  version?: string;
+  author_count: number;
+  monitored_author_count: number;
+  book_count: number;
+  book_file_count: number;
+  missing_books_count: number;
+  queue_count: number;
+  size_on_disk_bytes: number;
+  health_issues: string[];
+  disk_free_bytes?: number;
+  disk_total_bytes?: number;
+}
+
 export interface ArrStats {
   total_grabs: number;
   fetched_count: number;
@@ -354,12 +370,62 @@ export interface ArrStats {
   sonarr_series_count: number;
   radarr_movie_count: number;
   lidarr_artist_count: number;
+  chaptarr_book_count?: number;
   sonarr_master_online: boolean;
   radarr_master_online: boolean;
   lidarr_master_online: boolean;
+  chaptarr_master_online?: boolean;
   sonarr_live?: SonarrLiveStats;
   radarr_live?: RadarrLiveStats;
   lidarr_live?: LidarrLiveStats;
+  chaptarr_live?: ChaptarrLiveStats;
+}
+
+export interface BookLibraryMapping {
+  id: string;
+  name: string;
+  path: string;
+  chaptarr_path: string;
+}
+
+export interface BookServerStatus {
+  server: 'audiobookshelf' | 'kavita';
+  enabled: boolean;
+  online: boolean;
+  error?: string;
+  libraries: Array<{ id: string; name: string; path: string }>;
+  item_count?: number;
+  key_expires_at?: string;
+  key_expiring: boolean;
+}
+
+export interface BookToolMetric {
+  key: string;
+  label: string;
+  value: string;
+  tone?: 'good' | 'warn' | 'bad' | string;
+}
+
+export interface BookToolStatus {
+  tool: 'shelfmark' | 'lazylibrarian';
+  enabled: boolean;
+  online: boolean;
+  error?: string;
+  version?: string;
+  rescan_on_new_books: boolean;
+  metrics: BookToolMetric[];
+}
+
+export interface BookRescanOutcome {
+  server: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface BookRescanResponse {
+  ok: boolean;
+  message: string;
+  servers: BookRescanOutcome[];
 }
 
 export interface ArrTestConnectionResponse {
@@ -375,7 +441,7 @@ export type FetcherNodeConfig = TransmissionNodeConfig;
 export interface TransmissionNodeConfig {
   name: string;
   host: string;
-  client_type?: 'transmission' | 'qbittorrent' | 'deluge' | 'synapse';
+  client_type?: 'transmission' | 'qbittorrent' | 'deluge' | 'synapse' | 'rdtclient';
   port: number;
   rpc_path: string;
   username?: string;
@@ -420,9 +486,11 @@ export interface ZoneConfig {
   sonarr?: ArrNodeConfig;
   radarr?: ArrNodeConfig;
   lidarr?: ArrNodeConfig;
+  chaptarr?: ArrNodeConfig;
   sonarr_replicas?: ArrNodeConfig[];
   radarr_replicas?: ArrNodeConfig[];
   lidarr_replicas?: ArrNodeConfig[];
+  chaptarr_replicas?: ArrNodeConfig[];
   plex_node_names: string[];
   fetcher_node_names: string[];
   /** @deprecated legacy key name, kept only for reading configs not yet re-saved under `fetcher_node_names` */
@@ -609,6 +677,41 @@ export interface AppConfig {
     replicas: ArrNodeConfig[];
     slaves?: ArrNodeConfig[];
     webhook_secret?: string;
+  };
+  chaptarr: {
+    enabled: boolean;
+    sync_interval_mins: number;
+    primary?: ArrNodeConfig;
+    master?: ArrNodeConfig;
+    replicas: ArrNodeConfig[];
+    slaves?: ArrNodeConfig[];
+    webhook_secret?: string;
+  };
+  audiobookshelf?: {
+    enabled: boolean;
+    url: string;
+    api_token: string;
+    rescan_on_import: boolean;
+    libraries: BookLibraryMapping[];
+  };
+  kavita?: {
+    enabled: boolean;
+    url: string;
+    api_key: string;
+    rescan_on_import: boolean;
+    libraries: BookLibraryMapping[];
+  };
+  shelfmark?: {
+    enabled: boolean;
+    url: string;
+    api_key: string;
+    rescan_on_new_books: boolean;
+  };
+  lazylibrarian?: {
+    enabled: boolean;
+    url: string;
+    api_key: string;
+    rescan_on_new_books: boolean;
   };
   plex: {
     enabled: boolean;
@@ -941,7 +1044,7 @@ export interface OmbiRequestRecord {
 /** A Sonarr/Radarr catalog lookup match — the same call their own "Add Series"/"Add Movie"
  * search box makes, so `in_library` and `library_id` come straight from that instance. */
 export interface ArrLookupResult {
-  source: 'sonarr' | 'radarr';
+  source: 'sonarr' | 'radarr' | 'chaptarr';
   node_name: string;
   in_library: boolean;
   library_id?: number;
@@ -955,9 +1058,15 @@ export interface ArrLookupResult {
   status?: string;
   /** Sonarr only. */
   network?: string;
-  /** Deep link into that Sonarr/Radarr's own web UI — the library item's page when
+  /** Deep link into that Sonarr/Radarr's own web UI - the library item's page when
    * `in_library`, otherwise its "add new" search prefilled with this title. */
   open_url: string;
+  /** Chaptarr only: provider key used to add the book. */
+  catalog_key?: string;
+  /** Chaptarr only: author name. */
+  author?: string;
+  /** Chaptarr only: `audiobook` or `ebook`. */
+  media_type?: string;
 }
 
 export interface UniversalSearchHistory {
@@ -972,6 +1081,7 @@ export interface UniversalSearchResponse {
   history: UniversalSearchHistory;
   sonarr: ArrLookupResult[];
   radarr: ArrLookupResult[];
+  chaptarr?: ArrLookupResult[];
   /** Non-fatal per-source failures (e.g. a Sonarr instance timed out). */
   warnings: string[];
 }
@@ -980,7 +1090,7 @@ export interface UniversalSearchResponse {
 
 export interface NodeBreakdown {
   node: string;
-  client_type: 'transmission' | 'qbittorrent' | 'deluge' | 'synapse';
+  client_type: 'transmission' | 'qbittorrent' | 'deluge' | 'synapse' | 'rdtclient';
   connected: boolean;
   torrents: number;
   size_bytes: number;
@@ -1099,8 +1209,11 @@ export interface LibraryItem {
 
 /** A title an Arr app could add. */
 export interface CatalogItem {
-  /** TMDB id for a movie, TVDB id for a show. */
+  /** TMDB id for a movie, TVDB id for a show. 0 for a book. */
   catalog_id: number;
+  catalog_key?: string;
+  author?: string;
+  media_type?: string;
   title: string;
   year: number | null;
   overview: string | null;
@@ -1113,9 +1226,11 @@ export interface Catalog {
   root_folders: string[];
   default_profile: number | null;
   default_root: string | null;
+  metadata_profiles?: Array<{ id: number; name: string }>;
+  default_metadata_profile?: number | null;
 }
 
-/** A Radarr or Sonarr a title could be added to. */
+/** A Radarr, Sonarr or Chaptarr a title could be added to. */
 export interface AddTarget {
   zone_id: string | null;
   instance: string;
@@ -1125,6 +1240,8 @@ export interface AddTarget {
   root_folders: string[];
   default_profile: number | null;
   default_root: string | null;
+  metadata_profiles?: Array<{ id: number; name: string }>;
+  default_metadata_profile?: number | null;
 }
 
 export interface WatchFolder {

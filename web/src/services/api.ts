@@ -14,6 +14,9 @@ import { AddTarget, Catalog, IntakeConfig, WeeklySummary, TitlePage, LibraryItem
   PairedDevice,
   BlocklistsStatus,
   BlocklistSearch,
+  BookServerStatus,
+  BookToolStatus,
+  BookRescanResponse,
 } from '../types';
 
 const API_BASE = '';
@@ -652,8 +655,49 @@ export async function testArrConnection(appType: string, baseUrl: string, apiKey
   return res.json();
 }
 
+export async function fetchBookServerStatus(): Promise<BookServerStatus[]> {
+  const res = await apiFetch(`${API_BASE}/api/book-servers/status`, { headers: getAuthHeaders() });
+  if (!res.ok) return failWith(res, 'Could not check the book servers');
+  return res.json();
+}
+
+export async function testBookServer(server: string, url: string, token: string): Promise<{ success: boolean; message: string; status?: BookServerStatus }> {
+  const res = await apiFetch(`${API_BASE}/api/book-servers/test`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ server, url, token }),
+  });
+  if (!res.ok) return failWith(res, 'Could not test the book server');
+  return res.json();
+}
+
+export async function fetchBookToolStatus(): Promise<BookToolStatus[]> {
+  const res = await apiFetch(`${API_BASE}/api/book-tools/status`, { headers: getAuthHeaders() });
+  if (!res.ok) return failWith(res, 'Could not check the book tools');
+  return res.json();
+}
+
+export async function testBookTool(tool: string, url: string, api_key: string): Promise<{ success: boolean; message: string; status?: BookToolStatus }> {
+  const res = await apiFetch(`${API_BASE}/api/book-tools/test`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ tool, url, api_key }),
+  });
+  if (!res.ok) return failWith(res, 'Could not test the book tool');
+  return res.json();
+}
+
+export async function rescanBookServers(): Promise<BookRescanResponse> {
+  const res = await apiFetch(`${API_BASE}/api/book-tools/rescan`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) return failWith(res, 'Could not rescan the book servers');
+  return res.json();
+}
+
 export interface ArrCallbackStatus {
-  app: 'sonarr' | 'radarr' | 'lidarr';
+  app: 'sonarr' | 'radarr' | 'lidarr' | 'chaptarr';
   zone_id?: string | null;
   zone_name?: string | null;
   instance_name: string;
@@ -705,7 +749,7 @@ export interface DownloadClientConfig {
 }
 
 export interface DownloadClientInstance {
-  app: 'sonarr' | 'radarr' | 'lidarr';
+  app: 'sonarr' | 'radarr' | 'lidarr' | 'chaptarr';
   zone_id?: string | null;
   zone_name?: string | null;
   name: string;
@@ -735,6 +779,8 @@ export interface DownloadClientInspect {
   completed_download_handling?: boolean | null;
   suggested_path_from?: string | null;
   suggested_path_to?: string | null;
+  no_mapping_needed: boolean;
+  suggested_mapping_verified: boolean;
   folder_checks: { path: string; visible: boolean }[];
 }
 
@@ -1444,6 +1490,7 @@ export interface FetcherSetupStatus {
   download_dir?: string | null;
   hook_enabled?: boolean | null;
   hook_filename?: string | null;
+  hook_args?: string | null;
   suggested_script_path: string;
   queue_dirs: QueueDirInfo[];
   last_check?: HookCheckReport | null;
@@ -1562,13 +1609,17 @@ export async function searchArrCatalog(app: string, zone: string | null, q: stri
 }
 
 /** Where a movie (TMDB id) or show (TVDB id) can be added, and with what. */
-export async function fetchAddTargets(app: string, id: number): Promise<AddTarget[]> {
-  const res = await apiFetch(`${API_BASE}/api/search/add?${new URLSearchParams({ app, id: String(id) })}`, { headers: getAuthHeaders() });
+export async function fetchAddTargets(app: string, id?: number, key?: string, mediaType?: string): Promise<AddTarget[]> {
+  const params = new URLSearchParams({ app });
+  if (id !== undefined) params.set('id', String(id));
+  if (key) params.set('key', key);
+  if (mediaType) params.set('media_type', mediaType);
+  const res = await apiFetch(`${API_BASE}/api/search/add?${params}`, { headers: getAuthHeaders() });
   if (!res.ok) return failWith(res, 'Could not ask where it can be added');
   return res.json();
 }
 
-export async function addTitle(req: { app: string; zone_id: string | null; catalog_id: number; quality_profile_id: number; root_folder: string; search: boolean; episodes?: string }): Promise<DownloadClientActionResult> {
+export async function addTitle(req: { app: string; zone_id: string | null; catalog_id?: number; catalog_key?: string; media_type?: string; metadata_profile_id?: number; quality_profile_id: number; root_folder: string; search: boolean; episodes?: string }): Promise<DownloadClientActionResult> {
   const res = await apiFetch(`${API_BASE}/api/search/add`, { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(req) });
   if (!res.ok) return failWith(res, 'Could not add it');
   return res.json();

@@ -24,6 +24,7 @@ pub fn default_category(app: ArrApp) -> &'static str {
         ArrApp::Sonarr => "tv-sonarr",
         ArrApp::Radarr => "radarr",
         ArrApp::Lidarr => "lidarr",
+        ArrApp::Chaptarr => "chaptarr",
     }
 }
 
@@ -31,7 +32,9 @@ fn category_field(app: ArrApp) -> &'static str {
     match app {
         ArrApp::Sonarr => "tvCategory",
         ArrApp::Radarr => "movieCategory",
-        ArrApp::Lidarr => "musicCategory",
+        // Chaptarr is a Readarr fork and still calls its qBittorrent category setting
+        // `musicCategory`.
+        ArrApp::Lidarr | ArrApp::Chaptarr => "musicCategory",
     }
 }
 
@@ -40,6 +43,7 @@ fn media_type(app: ArrApp) -> &'static str {
         ArrApp::Sonarr => "tv",
         ArrApp::Radarr => "movie",
         ArrApp::Lidarr => "music",
+        ArrApp::Chaptarr => "books",
     }
 }
 
@@ -139,6 +143,12 @@ pub struct InspectResult {
     /// A path mapping worked out from the Arr app's Blackhole folders, if there is one.
     pub suggested_path_from: Option<String>,
     pub suggested_path_to: Option<String>,
+    /// True when the Arr app already sees Conduit's queue folders at the same paths, so no
+    /// mapping is needed.
+    pub no_mapping_needed: bool,
+    /// True when the Arr app's filesystem API confirms it can see every queue folder through
+    /// the suggested mapping.
+    pub suggested_mapping_verified: bool,
     /// Queue folders, as the Arr app would see them, and whether it can.
     pub folder_checks: Vec<FolderCheck>,
 }
@@ -266,6 +276,25 @@ async fn folder_visible(node: &ArrNodeConfig, app: ArrApp, path: &str) -> bool {
     v["directories"].as_array().is_some_and(|dirs| dirs.iter().any(|d| d["path"].as_str().is_some_and(|p| p.trim_end_matches('/') == want)))
 }
 
+/// Checks whether the Arr app can see each queue folder after applying a mapping.
+async fn folder_checks_for(
+    node: &ArrNodeConfig,
+    app: ArrApp,
+    dirs: &[String],
+    mapping: Option<(&str, &str)>,
+) -> Vec<FolderCheck> {
+    let mapper = mapping
+        .map(|(from, to)| DownloadClientConfig { path_from: from.to_string(), path_to: to.to_string(), ..Default::default() })
+        .unwrap_or_default();
+    let paths: Vec<String> = dirs.iter().map(|d| mapper.map_path(d)).collect();
+    let checks = futures_util::future::join_all(paths.iter().map(|p| folder_visible(node, app, p))).await;
+    paths
+        .into_iter()
+        .zip(checks)
+        .map(|(path, visible)| FolderCheck { path, visible })
+        .collect()
+}
+
 #[utoipa::path(
     post,
     path = "/api/dlclient/instances/inspect",
@@ -295,25 +324,38 @@ pub async fn inspect(_auth: RequireAdmin, State(state): State<AppState>, Json(re
         })
         .collect();
     let completed = arr_json(&node, app, "/config/downloadclient").await.ok().and_then(|v| v["enableCompletedDownloadHandling"].as_bool());
+    let dirs = instance_queue_dirs(&config, app, zone);
+    let raw_checks = folder_checks_for(&node, app, &dirs, None).await;
+    let no_mapping_needed = raw_checks.iter().all(|c| c.visible);
     let watch: Vec<String> = clients.iter().filter_map(|c| c.watch_folder.clone()).collect();
-    let suggestion = suggest_mapping(&watch, &queue_dirs(&config, Some(media_type(app)))).or_else(|| suggest_mapping(&watch, &queue_dirs(&config, None)));
-    let dc = config.download_client(app, zone).cloned().unwrap_or_default();
-    let mapper = if dc.path_from.is_empty() {
-        suggestion.as_ref().map(|(f, t)| DownloadClientConfig { path_from: f.clone(), path_to: t.clone(), ..Default::default() }).unwrap_or_default()
+    let suggestion = if no_mapping_needed {
+        None
     } else {
-        dc.clone()
+        suggest_mapping(&watch, &queue_dirs(&config, Some(media_type(app))))
+            .or_else(|| suggest_mapping(&watch, &queue_dirs(&config, None)))
     };
-    let mut folder_checks = Vec::new();
-    for d in instance_queue_dirs(&config, app, zone) {
-        let path = mapper.map_path(&d);
-        let visible = folder_visible(&node, app, &path).await;
-        folder_checks.push(FolderCheck { path, visible });
-    }
+    let suggestion_checks = match &suggestion {
+        Some((from, to)) => Some(folder_checks_for(&node, app, &dirs, Some((from.as_str(), to.as_str()))).await),
+        None => None,
+    };
+    let suggested_mapping_verified = suggestion_checks
+        .as_ref()
+        .is_some_and(|checks| !checks.is_empty() && checks.iter().all(|c| c.visible));
+    let dc = config.download_client(app, zone).cloned().unwrap_or_default();
+    let folder_checks = if !dc.path_from.is_empty() {
+        folder_checks_for(&node, app, &dirs, Some((dc.path_from.as_str(), dc.path_to.as_str()))).await
+    } else if let Some(checks) = suggestion_checks {
+        checks
+    } else {
+        raw_checks
+    };
     Ok(Json(InspectResult {
         clients,
         completed_download_handling: completed,
         suggested_path_from: suggestion.as_ref().map(|s| s.0.clone()),
         suggested_path_to: suggestion.map(|s| s.1),
+        no_mapping_needed,
+        suggested_mapping_verified,
         folder_checks,
     }))
 }

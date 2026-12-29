@@ -86,7 +86,7 @@ fn key_for(app: ArrApp, zone: Option<&str>, item: i64) -> String {
 
 /// Called for every Sonarr/Radarr webhook. The check itself runs in the background.
 pub fn on_arr_event(state: &AppState, app: ArrApp, zone: Option<&str>, event: &str, payload: &Value) {
-    if app == ArrApp::Lidarr {
+    if matches!(app, ArrApp::Lidarr | ArrApp::Chaptarr) {
         return;
     }
     if event.eq_ignore_ascii_case("MovieDelete") {

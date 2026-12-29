@@ -61,6 +61,7 @@ const ARR_LINK_STYLE = {
   sonarr: { label: 'Sonarr TV', Icon: Tv, text: 'text-sky-300', hover: 'hover:bg-sky-500/10 hover:border-sky-500/30', icon: 'text-sky-400', ext: 'group-hover:text-sky-400' },
   radarr: { label: 'Radarr Movies', Icon: Film, text: 'text-amber-300', hover: 'hover:bg-amber-500/10 hover:border-amber-500/30', icon: 'text-amber-400', ext: 'group-hover:text-amber-400' },
   lidarr: { label: 'Lidarr Music', Icon: Music, text: 'text-emerald-300', hover: 'hover:bg-emerald-500/10 hover:border-emerald-500/30', icon: 'text-emerald-400', ext: 'group-hover:text-emerald-400' },
+  chaptarr: { label: 'Chaptarr Books', Icon: BookOpen, text: 'text-rose-300', hover: 'hover:bg-rose-500/10 hover:border-rose-500/30', icon: 'text-rose-400', ext: 'group-hover:text-rose-400' },
 } as const;
 
 const ArrLink: React.FC<{ app: keyof typeof ARR_LINK_STYLE; url: string }> = ({ app, url }) => {
@@ -123,10 +124,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const sonarrUrl = config?.sonarr?.master?.base_url || config?.sonarr?.primary?.base_url || (config?.sonarr?.enabled ? 'http://localhost:8989' : undefined);
   const radarrUrl = config?.radarr?.master?.base_url || config?.radarr?.primary?.base_url || (config?.radarr?.enabled ? 'http://localhost:7878' : undefined);
   const lidarrUrl = config?.lidarr?.master?.base_url || config?.lidarr?.primary?.base_url || (config?.lidarr?.enabled ? 'http://localhost:8686' : undefined);
+  const chaptarrUrl = config?.chaptarr?.master?.base_url || config?.chaptarr?.primary?.base_url || (config?.chaptarr?.enabled ? 'http://localhost:8787' : undefined);
   // Zone-specific instances, from the saved settings (the `zones` prop can lag a save).
   const zoneLinks = (config?.zones ?? zones)
-    .map((z) => ({ id: z.id, name: z.name, sonarr: z.sonarr?.base_url, radarr: z.radarr?.base_url, lidarr: z.lidarr?.base_url }))
-    .filter((z) => z.sonarr || z.radarr || z.lidarr);
+    .map((z) => ({ id: z.id, name: z.name, sonarr: z.sonarr?.base_url, radarr: z.radarr?.base_url, lidarr: z.lidarr?.base_url, chaptarr: z.chaptarr?.base_url }))
+    .filter((z) => z.sonarr || z.radarr || z.lidarr || z.chaptarr);
   const requestPortalUrl = safeHttpUrl(config?.system?.request_portal_url);
   const requestPortalLabel = config?.system?.request_portal_label || 'Media Requests';
   const mediaPortalUrl = safeHttpUrl(config?.system?.media_portal_url);
@@ -239,12 +241,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </a>
             )}
 
-            {zoneLinks.length > 0 && (sonarrUrl || radarrUrl || lidarrUrl) && (
+            {zoneLinks.length > 0 && (sonarrUrl || radarrUrl || lidarrUrl || chaptarrUrl) && (
               <p className="px-3 pt-1 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Global</p>
             )}
             {sonarrUrl && <ArrLink app="sonarr" url={sonarrUrl} />}
             {radarrUrl && <ArrLink app="radarr" url={radarrUrl} />}
             {lidarrUrl && <ArrLink app="lidarr" url={lidarrUrl} />}
+            {chaptarrUrl && <ArrLink app="chaptarr" url={chaptarrUrl} />}
 
             {zoneLinks.map((z) => (
               <div key={z.id} className="space-y-1">
@@ -255,6 +258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {z.sonarr && <ArrLink app="sonarr" url={z.sonarr} />}
                 {z.radarr && <ArrLink app="radarr" url={z.radarr} />}
                 {z.lidarr && <ArrLink app="lidarr" url={z.lidarr} />}
+                {z.chaptarr && <ArrLink app="chaptarr" url={z.chaptarr} />}
               </div>
             ))}
 

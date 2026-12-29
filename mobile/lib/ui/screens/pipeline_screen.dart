@@ -241,7 +241,7 @@ class _PipelineScreenState extends State<PipelineScreen> {
                           ),
                           const SizedBox(height: 4),
                           const Text(
-                            'Grabs from Sonarr, Radarr, and Lidarr appear here automatically.',
+                            'Grabs from Sonarr, Radarr, Lidarr, and Chaptarr appear here automatically.',
                             style: TextStyle(color: ConduitColors.textMuted, fontSize: 11),
                           ),
                         ],

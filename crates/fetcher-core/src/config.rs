@@ -14,6 +14,8 @@ pub enum RetrieverClientType {
     Deluge,
     #[serde(alias = "synapse", alias = "rf_engine", alias = "synapsed")]
     Synapse,
+    #[serde(alias = "rdt", alias = "rdt-client")]
+    RdtClient,
 }
 
 impl std::fmt::Display for RetrieverClientType {
@@ -23,6 +25,7 @@ impl std::fmt::Display for RetrieverClientType {
             Self::QBittorrent => write!(f, "qbittorrent"),
             Self::Deluge => write!(f, "deluge"),
             Self::Synapse => write!(f, "synapse"),
+            Self::RdtClient => write!(f, "rdtclient"),
         }
     }
 }
@@ -80,6 +83,7 @@ impl FetcherNodeConfig {
             RetrieverClientType::QBittorrent => 8080,
             RetrieverClientType::Deluge => 8112,
             RetrieverClientType::Synapse => 50051,
+            RetrieverClientType::RdtClient => 6500,
         }
     }
 
@@ -89,6 +93,7 @@ impl FetcherNodeConfig {
             RetrieverClientType::QBittorrent => "/api/v2",
             RetrieverClientType::Deluge => "/json",
             RetrieverClientType::Synapse => "",
+            RetrieverClientType::RdtClient => "/api/v2",
         }
     }
 }

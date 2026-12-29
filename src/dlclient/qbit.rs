@@ -552,8 +552,22 @@ async fn delete(state: &AppState, inst: &Instance, hashes: Option<Vec<String>>, 
         if item.status == "imported" {
             continue;
         }
-        // A torrent someone added themselves stays on the fetcher; the Arr app only stops tracking it.
-        if item.status == "added" && item.origin.is_none() {
+        let on_rdtclient = item.node.as_deref().is_some_and(|n| super::is_rdtclient_node(&config, n));
+        if on_rdtclient {
+            // RDTClient downloads are not seeded: an Arr cancellation removes the torrent and its
+            // local files straight away, whether or not it had finished downloading.
+            if !super::remove_from_rdtclient(&config, &state.fetcher_pool, &state.db, &item, "cancelled").await {
+                // Keep it off the Arr queue and retry in the background.
+                super::spawn_rdtclient_cleanup_with(
+                    (*config).clone(),
+                    state.fetcher_pool.clone(),
+                    state.db.clone(),
+                    item.clone(),
+                    "cancelled",
+                );
+            }
+        } else if item.status == "added" && item.origin.is_none() {
+            // A torrent someone added themselves stays on the fetcher; the Arr app only stops tracking it.
             let live = live_by_hash(state, &[item.hash.as_str()]);
             if let Some(t) = live.get(&item.hash).filter(|t| t.percent_done < 1.0) {
                 if let Some(client) = state.fetcher_pool.get_client(&t.node) {

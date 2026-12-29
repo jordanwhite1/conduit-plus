@@ -548,7 +548,7 @@ export const TorrentDetailsModal: React.FC<TorrentDetailsModalProps> = ({ compou
                               ? 'bg-indigo-500/10 text-indigo-300 border border-indigo-500/20'
                               : 'bg-blue-500/10 text-blue-300 border border-blue-500/20'
                           }`}>
-                            {mediaInfo.itemType === 'music' ? '🎵 Lidarr Music' : mediaInfo.itemType === 'movie' ? '🎬 Radarr Movie' : '📺 Sonarr TV'}
+                            {mediaInfo.itemType === 'music' ? '🎵 Lidarr Music' : mediaInfo.itemType === 'books' ? '📚 Chaptarr Book' : mediaInfo.itemType === 'movie' ? '🎬 Radarr Movie' : '📺 Sonarr TV'}
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">

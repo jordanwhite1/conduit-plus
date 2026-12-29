@@ -30,7 +30,7 @@ fn categorize_event(event_type: &str) -> &'static str {
     match event_type {
         t if t.starts_with("arr.grab") || t.starts_with("sonarr.grab") || t.starts_with("radarr.grab") || t.starts_with("lidarr.grab")
             || t.ends_with(".added") || t.starts_with("ombi.") || t == "torrent.enriched" => "grab",
-        t if t.starts_with("sync.download") || t.starts_with("download.staged") || t.contains("download") || t == "torrent.started" || t == "torrent.restarted" => "download",
+        t if t.starts_with("sync.download") || t.starts_with("download.staged") || t.contains("download") || t.starts_with("book_tools.new_books") || t == "torrent.started" || t == "torrent.restarted" => "download",
         t if t.starts_with("torrent.replaced") || t.starts_with("pipeline.researched") || t == "torrent.error_fixed" || t.ends_with(".delete") || t == "torrent.deleted" || t == "torrent.removed" => "replacement",
         t if t.starts_with("health.") || t.ends_with(".health") || t.ends_with(".update") || t == "tracker_circuit_breaker" || t == "system" => "health",
         t if t.starts_with("torrent.error") || t.starts_with("error") || t.ends_with(".manual") || t.starts_with("plex.admin") || t.starts_with("security.") => "error",
@@ -316,6 +316,7 @@ mod tests {
         assert_eq!(categorize_event("ombi.request"), "grab");
         assert_eq!(categorize_event("torrent.enriched"), "grab");
         assert_eq!(categorize_event("radarr.download"), "download");
+        assert_eq!(categorize_event("book_tools.new_books"), "download");
         assert_eq!(categorize_event("torrent.started"), "download");
         // The pipeline's self-heal event is deliberately "replacement", not "error" -- routine
         // cleanup of a trumped/unregistered torrent, not an actual problem.
