@@ -301,7 +301,7 @@ export const Docs: React.FC = () => {
                   <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-purple-500/20 text-purple-400 font-bold text-xs">3</div>
                   <div>
                     <h4 className="font-bold text-slate-200">Dead Torrent Blocklisted & Removed</h4>
-                    <p className="text-slate-400 mt-0.5">The release is blocklisted in the Arr app so it isn't grabbed again. The dead download and its data are removed from the fetcher node only (never from your media library; Sonarr/Radarr replace the library file when the new download imports), and an alert is sent to your Mattermost/Discord channels.</p>
+                    <p className="text-slate-400 mt-0.5">The release is blocklisted in the Arr app so it isn't grabbed again. The dead download and its data are removed from the fetcher node only (never from your media library; Sonarr/Radarr replace the library file when the new download imports), and an alert is sent to your Mattermost/Discord channels. Conduit removes at most 10 an hour from each fetcher. It leaves them all in place while more than half of a tracker's torrents, or more than 5% of a fetcher's, are unregistered at once, because then the tracker is probably at fault. The bell tells you when that happens.</p>
                   </div>
                 </div>
 
@@ -310,7 +310,7 @@ export const Docs: React.FC = () => {
                   <div>
                     <h4 className="font-bold text-slate-200">Automated Re-Search Command</h4>
                     <p className="text-slate-400 mt-0.5">Conduit sends an API command to the Sonarr/Radarr instance the grab came from (the global one, or the zone's own):
-                      <br /><code className="text-emerald-300">POST /api/v3/command &#123; name: "EpisodeSearch", episodeIds: [...] &#125;</code> (Sonarr; <code className="text-emerald-300">SeasonSearch</code> for a season pack, never the whole series)
+                      <br /><code className="text-emerald-300">POST /api/v3/command &#123; name: "EpisodeSearch", episodeIds: [...] &#125;</code> (Sonarr; <code className="text-emerald-300">SeasonSearch</code> for a season pack, never the whole series). In a finished season nothing is searched if you have every episode; if some are missing, Sonarr gets those, or a season pack when no indexer has them any more
                       <br /><code className="text-emerald-300">POST /api/v3/command &#123; name: "MoviesSearch", movieIds: [...] &#125;</code> (Radarr)
                     </p>
                   </div>
@@ -582,7 +582,7 @@ export const Docs: React.FC = () => {
                 Settings → Arr Stack → <strong>Torrents you add yourself</strong>. Turn on <strong>Watch folders</strong> to drop .torrent or .magnet files in a folder per zone, and{' '}
                 <strong>Also pick up torrents added straight on a fetcher</strong> for ones added there or with Add Torrent. Conduit asks the Arr app what each one is and puts it in that
                 app's queue, so it imports like any other. If the app doesn't recognise it, it still downloads and the bell asks you to pick what it is. The picker can add a title that isn't in the app's library yet, without searching for another copy.
-                Removing one from the Arr app's queue never deletes the torrent you added.
+                Removing one from the Arr app's queue never deletes the torrent you added. Dropped one in the wrong zone? Migrate it to the other zone's fetcher (and remove it from the old one), and it joins that zone's queue.
               </p>
             </div>
 

@@ -20,6 +20,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Chaptarr webhook setup:** Chaptarr masks the Webhook URL in its API responses, so Conduit's callback check thought no Conduit webhook existed and tried to create a duplicate named "Conduit" (Chaptarr answered "Should be unique"). Conduit now recognizes its own masked `Conduit` Webhook, updates it in place, and shows that Chaptarr hides the address instead of displaying `********`.
 - **Download client queue-folder mapping:** clicking **Check** on an Arr instance now reports when the Arr app already sees Conduit's queue folders at the same paths (no mapping needed), verifies a suggested mapping where possible, offers **Use suggestion** / **Clear mapping** actions, and can replace an unchanged stale mapping with a verified suggestion.
+## [0.41.6] - 2026-12-28
+
+### Changed
+- **Dropped episodes of a finished season are handled as a season.** Trackers often remove single episodes once a season
+  pack is out. If your library has the whole season, Conduit removes the torrent and searches for nothing. If episodes
+  are missing, it has Sonarr get them by themselves, or, when no indexer has them any more, a season pack to replace the
+  whole season. A pack of lower quality than what you have only fills the gap. This happens at most once a day per
+  season. Seasons still airing work as before.
+
+### Fixed
+- **Migrating a torrent to another zone's fetcher now moves it to that zone's Sonarr, Radarr or Lidarr too.** Only the
+  torrent moved before: the old app kept tracking it, and the new one never heard of it, so it wouldn't have been
+  imported. If the new app doesn't recognise it, the bell asks what it is. This needs "Remove torrent from source node".
+- Dropping a torrent in a zone's watch folder now also takes over a download that is already on that zone's fetcher but
+  filed under another zone. It used to be ignored as "already being downloaded".
+- A replacement search could be for the wrong episode when the saved record of a download was about another one. The
+  episode in the torrent's own name now decides.
+- Migrating says so when the old fetcher didn't remove the torrent, instead of leaving it there silently.
+- Picking a different zone for a download in the bell no longer leaves Conduit waiting for the first one to import it,
+  and its record no longer keeps the first app's movie or show number.
+
+## [0.41.5] - 2026-12-27
+
+### Changed
+- Unregistered torrents are now judged per tracker. If a tracker dropped some torrents but still serves the rest, Conduit keeps removing the dropped ones, at most 10 an hour. If more than half of what a tracker has on a fetcher is unregistered at once, only that tracker's torrents are left alone. The limit that stops all removals on a fetcher went from 2% to 5% of its torrents.
+- The dashboard's **Errors** number now includes finished torrents, like the mobile app's, and clicking it lists them.
+
+### Added
+- The bell now says when unregistered torrents aren't being removed, or are being removed slowly, and why. Before, only a chat message did, once.
+
+### Fixed
+- Removals could stop on a fetcher for good. When a season's episodes were dropped together and came to more than 2% of the fetcher, nothing there was removed any more, not even other unregistered torrents.
 
 ## [0.41.4] - 2026-12-25
 
